@@ -92,7 +92,7 @@ export const pollPermits = functions
 
           logWarn("Failed to process record", {
             runId,
-            signId: rawRecord.SignID,
+            signId: rawRecord.signid,
             error: errorMsg,
           });
         }

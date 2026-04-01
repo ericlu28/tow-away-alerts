@@ -22,7 +22,7 @@ export const testIngest = functions.https.onRequest(async (request, response) =>
 
     const fixtureContent = fs.readFileSync(fixturePath, "utf-8");
     const fixtureData = JSON.parse(fixtureContent);
-    const records: RawDataSFRecord[] = fixtureData.data || [];
+    const records: RawDataSFRecord[] = Array.isArray(fixtureData) ? fixtureData : [];
 
     logInfo("Loaded fixture data", {recordCount: records.length});
 

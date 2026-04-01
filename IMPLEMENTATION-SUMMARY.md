@@ -4,6 +4,8 @@
 
 All code has been implemented, builds successfully, and passes linting.
 
+**Updated:** Code adjusted to match actual DataSF API format (lowercase field names, direct array response). See `API-FORMAT-UPDATES.md` for details.
+
 ## What Was Built
 
 ### 1. Core Infrastructure

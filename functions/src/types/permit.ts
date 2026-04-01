@@ -1,39 +1,42 @@
 export interface RawDataSFRecord {
-  DateTimeEntered?: string;
-  DateTimePosted?: string;
-  UpdatedOn?: string;
-  Category?: string;
-  Source?: string;
-  SignType?: string;
-  CompanyName?: string;
-  CompanyPhone?: string;
-  PermitNumber?: string;
-  NumberOfSigns?: string | number;
-  StartDate?: string;
-  EndDate?: string;
-  StartTime?: string;
-  EndTime?: string;
-  Notes?: string;
-  "24HourEnforcement"?: string;
-  SignID?: string;
-  SideOfStreet?: string;
-  location?: string;
+  ":id"?: string;
+  ":version"?: string;
+  ":created_at"?: string;
+  ":updated_at"?: string;
+  datetimeentered?: string;
+  datetimeposted?: string;
+  updatedon?: string;
+  category?: string;
+  source?: string;
+  signtype?: string;
+  companyname?: string;
+  companyphone?: string;
+  permitnumber?: string;
+  numberofsigns?: string | number;
+  startdate?: string;
+  enddate?: string;
+  starttime?: string;
+  endtime?: string;
+  notes?: string;
+  _24hourenforcement?: string;
+  signid?: string;
+  sideofstreet?: string;
+  location_1?: string;
   address?: string;
   cnn?: string;
-  StreetFrontageFeet?: string | number;
-  Block?: string;
-  Lot?: string;
-  Latitude?: string | number;
-  Longitude?: string | number;
-}
-
-export interface DataSFResponse {
-  data: RawDataSFRecord[];
-  meta?: {
-    totalRecords?: number;
-    page?: number;
+  streetfrontagefeet?: string | number;
+  block?: string;
+  lot?: string;
+  latitude?: string | number;
+  longitude?: string | number;
+  location_2?: {
+    latitude?: number;
+    longitude?: number;
+    human_address?: string;
   };
 }
+
+export type DataSFResponse = RawDataSFRecord[];
 
 export interface NormalizedPermit {
   sourceId: string;
