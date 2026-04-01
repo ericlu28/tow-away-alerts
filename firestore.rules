@@ -1,0 +1,25 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /permitSnapshots/{document=**} {
+      allow read: if false;
+      allow write: if false;
+    }
+    
+    match /watchRequests/{document=**} {
+      allow read: if false;
+      allow write: if false;
+    }
+    
+    match /alerts/{document=**} {
+      allow read: if false;
+      allow write: if false;
+    }
+    
+    match /ingestRuns/{document=**} {
+      allow read: if false;
+      allow write: if false;
+    }
+  }
+}
