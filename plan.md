@@ -6,10 +6,10 @@ Build a service that warns someone when a parked car in San Francisco may be at 
 ### Core user flow
 1. User enters where the car is parked.
 2. User enters an email address and optionally a phone number later.
-3. Backend stores the watch request.
-4. A scheduled backend job polls city permit/sign data every day.
-5. Backend matches new or changed permits against saved watch locations.
-6. If a permit may affect a watched curb segment, the system sends an email alert.
+3. The watch-management layer stores and verifies the watch request.
+4. The ingest layer polls city permit/sign data every day and writes normalized permit records.
+5. The matching layer asynchronously evaluates new or changed permits against saved watch locations.
+6. The notification layer asynchronously sends email alerts for any resulting alert candidates.
 
 ---
 
@@ -38,6 +38,25 @@ Define the exact MVP boundary so we can ship a reliable first version quickly.
 
 ---
 
+## Backend Plan
+
+### Backend objective
+Build and validate the full alert pipeline before any meaningful frontend work depends on it.
+
+### Backend layers
+1. Ingest layer
+2. Matching layer
+3. Notification layer
+4. Watch-management layer
+
+### Backend success criteria
+- The system can fetch permit data reliably.
+- The system can evaluate changed permits asynchronously.
+- The system can generate and send alert emails without duplicate sends.
+- Users can create and manage watches through backend endpoints.
+
+---
+
 ## Phase 1: Backend foundation on Firebase
 
 ### Goal
@@ -47,6 +66,34 @@ Set up the backend services and project structure so data ingest, matching, and 
 - Firebase Functions for scheduled jobs and backend endpoints.
 - Firestore for watches, permits, and alert logs.
 - Firebase Secret Manager or environment config for API keys and email credentials.
+
+### Target backend architecture
+Use four backend layers, connected asynchronously through Firestore state transitions rather than one synchronous pipeline:
+
+1. Ingest layer
+Records from DataSF are fetched, normalized, and upserted into `permitSnapshots`.
+
+2. Matching layer
+Only new or materially changed permits are evaluated against active watches, producing alert candidates.
+
+3. Notification layer
+Pending alert candidates are sent as emails and tracked through delivery state.
+
+4. Watch-management layer
+User-facing backend actions create, verify, manage, and cancel watch requests.
+
+### Asynchronous execution model
+- A scheduled ingest function writes normalized permit records and marks whether each record is new, changed, unchanged, or expired.
+- New or changed active permits are picked up by a matcher worker instead of being processed inline during ingest.
+- The matcher writes alert candidate records into Firestore.
+- A notification worker sends any unsent alerts and updates delivery status.
+- Each stage is retryable on its own and can fail without forcing the entire pipeline to restart.
+
+### Why this architecture
+- Ingest can be retried without resending email.
+- Matching can evolve independently as we learn where false positives happen.
+- Notification failures are isolated from city-data polling failures.
+- Firestore becomes the durable handoff layer between each stage.
 
 ### Work items
 - Create the Firebase project and environments.
@@ -85,10 +132,14 @@ Deliverables:
 - Suggested structure:
   - `functions/src/index.ts` for exports
   - `functions/src/jobs/pollPermits.ts`
+  - `functions/src/lib/normalizePermit.ts`
+  - `functions/src/jobs/processPermitMatches.ts`
+  - `functions/src/jobs/processPendingAlerts.ts`
   - `functions/src/http/createWatchRequest.ts`
   - `functions/src/http/verifyWatchRequest.ts`
-  - `functions/src/lib/normalizePermit.ts`
+  - `functions/src/http/cancelWatchRequest.ts`
   - `functions/src/lib/matchPermitToWatch.ts`
+  - `functions/src/lib/createAlertCandidate.ts`
   - `functions/src/lib/sendEmail.ts`
   - `functions/src/lib/logger.ts`
   - `functions/src/types/`
@@ -96,6 +147,7 @@ Deliverables:
   - raw DataSF records
   - normalized permit records
   - watch requests
+  - alert candidates
   - alert payloads
 - Add linting and formatting so the backend remains readable as it grows.
 - Add a lightweight test setup for the pure logic modules first, especially normalization and matching.
@@ -111,11 +163,15 @@ Deliverables:
   - `watchRequests`
   - `alerts`
   - `ingestRuns`
+- Use the collections to reflect the async pipeline:
+  - `permitSnapshots` is the handoff from ingest to matching
+  - `alerts` is the handoff from matching to notification
 - Define which fields are queryable and which are just stored for debugging.
 - Design for the actual reads we expect:
   - nearby active watches by geohash or location bucket
-  - active permits by time window
+  - permits waiting for matching
   - alerts by `watchRequestId + permitSnapshotId` for dedupe
+  - alerts waiting to be sent
   - ingest runs ordered by newest first
 - Add composite indexes only for the queries we know we need in MVP.
 - Keep document IDs stable where possible:
@@ -146,8 +202,10 @@ Deliverables:
 - Test the full local loop:
   - create watch
   - run ingest
-  - match permit
-  - verify alert record created
+  - run matcher
+  - verify alert candidate created
+  - run notification worker
+  - verify send state updated
 
 Deliverables:
 - Any teammate can boot the local backend with one or two commands.
@@ -169,7 +227,9 @@ Deliverables:
   - page fetched
   - records normalized
   - record upserted
+  - permit queued for matching
   - match computed
+  - alert candidate created
   - email send attempted
   - email send succeeded or failed
 - Add counters and summaries at the end of each ingest run:
@@ -198,6 +258,8 @@ Stores normalized permit or sign records fetched from the city data source.
 Suggested fields:
 - `sourceId`
 - `sourceType`
+- `ingestStatus`
+- `matchingStatus`
 - `rawStatus`
 - `startAt`
 - `endAt`
@@ -210,6 +272,7 @@ Suggested fields:
 - `lastSeenAt`
 - `firstSeenAt`
 - `isActive`
+- `lastMatchedAt`
 - `rawPayload`
 
 #### `watchRequests`
@@ -229,13 +292,17 @@ Suggested fields:
 - `updatedAt`
 
 #### `alerts`
-Tracks each notification attempt.
+Tracks alert candidates and notification attempts.
 
 Suggested fields:
 - `watchRequestId`
 - `permitSnapshotId`
 - `alertType`
 - `reason`
+- `matchConfidence`
+- `status`
+- `createdAt`
+- `sendAttemptCount`
 - `sentAt`
 - `deliveryStatus`
 - `providerMessageId`
@@ -278,6 +345,7 @@ Automatically fetch new parking restriction or street-space permit records every
 - Normalize the source into a stable internal permit format.
 - Upsert records into Firestore rather than creating duplicates.
 - Mark records as inactive when they disappear or expire.
+- Mark new or materially changed active permits as ready for matching.
 - Record each job run in `ingestRuns`.
 
 ### Fields to normalize from `sftu-nd43`
@@ -315,6 +383,7 @@ Automatically fetch new parking restriction or street-space permit records every
 - Keep normalization logic separate from fetch logic.
 - Treat `SignID` as the first candidate unique record key, and fall back to a compound key if needed after inspecting real data.
 - Keep both the original `location` text and parsed geospatial fields because block-face text may be important for confidence scoring.
+- Do not send alerts directly from the ingest job. Ingest should only write permit state and queue matching work asynchronously.
 
 ### Failure handling
 - If the poll fails, log the failure and keep the last successful dataset.
@@ -325,6 +394,7 @@ Automatically fetch new parking restriction or street-space permit records every
 - A daily scheduled run fetches permit data automatically.
 - New and changed records appear in Firestore.
 - Duplicate records are not created on re-runs.
+- New and changed active permits are clearly marked for downstream matching.
 
 ---
 
@@ -333,10 +403,13 @@ Automatically fetch new parking restriction or street-space permit records every
 ### Goal
 Determine whether a newly fetched permit is close enough to a saved parked-car address to warrant an alert.
 
+### Layer responsibility
+This phase owns only the matching layer. It consumes changed permits from Firestore and produces alert candidate records asynchronously.
+
 ### MVP matching strategy
 - Geocode the user-entered address when the watch is created.
 - Store a point location and a conservative search radius.
-- For each new or changed permit, compare against nearby watch requests using geohash or bounding-box lookup.
+- For each new or changed permit awaiting evaluation, compare against nearby watch requests using geohash or bounding-box lookup.
 - Trigger a potential tow-risk alert when:
   - the permit is active soon, and
   - the permit location falls within the configured radius or same block corridor, and
@@ -344,12 +417,15 @@ Determine whether a newly fetched permit is close enough to a saved parked-car a
 
 ### Work items
 - Add address normalization and geocoding.
+- Build a matcher worker that processes permits flagged for evaluation.
 - Add Firestore queries for nearby watches.
 - Implement a scoring model:
   - same street and same block range = high confidence
   - nearby same street = medium confidence
   - nearby but ambiguous = low confidence or no alert in MVP
 - Add de-duplication logic so the same permit does not spam the same watcher.
+- Write alert candidate records instead of sending emails directly.
+- Update permit matching status after processing so retries are controlled.
 
 ### Recommended MVP rule
 Start simple and bias toward false positives over missed tows, but label certainty in the email:
@@ -359,6 +435,7 @@ Start simple and bias toward false positives over missed tows, but label certain
 ### Exit criteria
 - The system can take a permit record and deterministically decide whether to notify each affected watch.
 - Duplicate alerts are prevented.
+- Matching runs independently of ingest and leaves pending notifications for the next layer.
 
 ---
 
@@ -366,6 +443,9 @@ Start simple and bias toward false positives over missed tows, but label certain
 
 ### Goal
 Automatically notify users when a permit may affect where their car is parked.
+
+### Layer responsibility
+This phase owns only the notification layer. It consumes pending alert records and is not responsible for permit fetching or matching.
 
 ### Work items
 - Choose an email provider such as SendGrid, Postmark, or Resend.
@@ -375,8 +455,8 @@ Automatically notify users when a permit may affect where their car is parked.
   - new tow-risk alert
   - permit updated or extended
   - watch canceled
-- Send alerts from a function triggered after permit matching.
-- Log every send attempt into `alerts`.
+- Build a notification worker that processes pending alert candidates asynchronously.
+- Log every send attempt and terminal result into `alerts`.
 
 ### Email content for MVP
 - Subject line that clearly signals urgency.
@@ -390,11 +470,13 @@ Automatically notify users when a permit may affect where their car is parked.
 - Require email verification before enabling alerts.
 - Rate-limit repeated alerts.
 - Send at most one alert per permit per watch unless the permit meaningfully changes.
+- Retry transient delivery failures without regenerating alerts from scratch.
 
 ### Exit criteria
 - Verified users receive real emails.
 - Send history is visible in Firestore.
 - Failed sends can be retried or inspected.
+- Notification delivery is decoupled from both ingest and matching.
 
 ---
 
@@ -402,6 +484,9 @@ Automatically notify users when a permit may affect where their car is parked.
 
 ### Goal
 Expose the backend needed for the future frontend.
+
+### Layer responsibility
+This phase owns the watch-management layer for all user-facing backend actions.
 
 ### Endpoints or callable functions
 - `createWatchRequest`
@@ -435,6 +520,19 @@ Make the service operable before public launch.
 
 ### Exit criteria
 - We can tell whether the system is healthy without reading raw logs.
+
+---
+
+## Frontend Plan
+
+### Frontend objective
+Build a simple, trustworthy public experience on top of a backend pipeline that already works end to end.
+
+### Frontend success criteria
+- A user can understand the service in seconds.
+- A user can create and verify a watch with minimal friction.
+- A user can manage or cancel alerts without support.
+- The product clearly explains confidence, limitations, and trust boundaries.
 
 ---
 
@@ -504,12 +602,22 @@ Reduce bad alerts and missed alerts before wider release.
 
 ## Recommended build order
 
+### Backend-first build order
+
 1. Firebase project setup and Firestore schema.
-2. Daily polling job for city permit data.
-3. Address geocoding and watch creation.
-4. Matching engine.
-5. Email verification and alert sends.
-6. Thin frontend on top of working backend endpoints.
+2. Watch-management endpoints and address geocoding.
+3. Daily polling job for city permit data.
+4. Asynchronous matching worker.
+5. Asynchronous notification worker and email delivery.
+6. Admin visibility and operational safeguards.
+
+### Frontend build order
+
+1. Landing page and signup flow.
+2. Email verification and success states.
+3. Watch management page.
+4. FAQ, trust, and product education pages.
+5. Conversion and polish improvements.
 
 ---
 
@@ -517,9 +625,9 @@ Reduce bad alerts and missed alerts before wider release.
 
 Build a backend-only vertical slice:
 - one scheduled function polls DataSF dataset `sftu-nd43` daily
-- one Firestore collection stores normalized permits
-- one callable endpoint creates a watch from address + email
-- one matching function checks new permits against watches
-- one email provider sends an alert
+- one watch-management endpoint creates a watch from address + email
+- one Firestore collection stores normalized permits and marks changed records for matching
+- one matcher worker checks changed permits against watches and creates alert candidates
+- one notification worker sends pending alerts by email
 
 If this works end to end, the frontend becomes much easier and much lower risk.
