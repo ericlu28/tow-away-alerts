@@ -26,12 +26,19 @@ Define the exact MVP boundary so we can ship a reliable first version quickly.
 - Cadence: daily polling job.
 - User account model: no full auth required for MVP if each watch can be managed through email verification links.
 - Primary permit source: DataSF dataset `sftu-nd43` ("Parking Signs / Street Space Permits aka: DPT Tow Verification List").
+- Geocoding provider: Mapbox Geocoding API.
+- Email provider: Resend.
+- Default watch TTL: 30 days from creation. Watches expire automatically unless reactivated.
+- Default match radius: 100 meters (~one SF city block). Configurable per watch later.
+- Geospatial strategy: geohash prefix queries at 6-character precision (~1.2 km bounding box) to find candidates, then filter by actual haversine distance. No external geo library needed in Firestore.
+- Verification token expiry: 48 hours. Unverified watches do not receive alerts and are purged after 7 days.
+- Re-alert logic: re-alert on the same permit only if `startAt` or `endAt` changes by more than 2 hours, or if the permit was previously expired and reappears.
 
 ### Deliverables
-- Confirm the city data source or sources we will poll.
-- Define what counts as "danger of being towed" for MVP.
-- Define the minimum fields needed from the permit feed.
-- Define the minimum fields needed from a user watch.
+- City data source confirmed: DataSF `sftu-nd43`. ✅
+- Platform confirmed: Firebase Functions + Firestore. ✅
+- Provider decisions locked: Mapbox (geocoding), Resend (email). ✅
+- Watch TTL and match radius defined. ✅
 
 ### Exit criteria
 - We know exactly what records we ingest, what we store, what triggers an alert, and what the user receives.
@@ -104,27 +111,19 @@ User-facing backend actions create, verify, manage, and cancel watch requests.
 
 ### Work item detail
 
-#### Create the Firebase project and environments
-- Create one Firebase project for production and one for development from the start.
-- Enable Cloud Functions, Firestore, and the Firebase CLI workflows for both environments.
-- Decide how environment separation will work:
-  - simplest path: separate Firebase projects such as `tow-away-alerts-dev` and `tow-away-alerts-prod`
-  - optional later: add a staging project if email deliverability and load testing need isolation
-- Establish config and secret boundaries:
+#### Create the Firebase project
+- Create a single Firebase project: `tow-away-alerts`.
+- Enable Cloud Functions and Firestore.
+- Establish the secret inventory:
   - DataSF app token
-  - geocoding API key
-  - email provider API key
+  - Mapbox API key
+  - Resend API key
   - sender email/from name
-- Set up `.firebaserc` with named project aliases like `dev` and `prod`.
-- Define deployment rules early:
-  - local development deploys only to `dev`
-  - production deploys are manual or gated through CI
-- Decide the region for Functions. A single US region is fine for MVP, but choose one intentionally and keep it consistent.
+- Decide the region for Functions. `us-central1` for MVP.
 
 Deliverables:
-- Firebase projects exist.
-- CLI can target both environments.
-- Required secrets are identified and mapped to each environment.
+- Firebase project exists and CLI is authenticated.
+- Required secrets are identified.
 
 #### Initialize Cloud Functions with TypeScript
 - Initialize `functions/` using TypeScript rather than JavaScript so matching and normalization logic stays maintainable.

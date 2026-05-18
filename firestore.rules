@@ -1,0 +1,10 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // All collections are backend-owned. No direct client writes.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

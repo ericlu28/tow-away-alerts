@@ -1,405 +1,428 @@
 ## Tow-Away Alerts Implementation Guide
 
 ### Purpose
-This document translates [plan.md](/Users/ericlu/Dev/tow-away-alerts/plan.md) into a step-by-step execution sequence.
+Translates [plan.md](./plan.md) into a concrete execution sequence with current status.
 
 Use `plan.md` for product scope and architecture decisions.
 Use this file for implementation order, concrete tasks, and milestone checkpoints.
+
+**Status key**: ✅ complete · 🔄 in progress · ⬜ not started
+
+---
+
+## Provider decisions (locked)
+
+| Decision | Choice |
+|---|---|
+| Backend | Firebase Functions + Firestore |
+| Permit source | DataSF `sftu-nd43` |
+| Geocoding | Mapbox Geocoding API |
+| Email | Resend |
+| Match radius | 100 m default (~one SF city block) |
+| Watch TTL | 30 days from creation |
+| Verification token expiry | 48 hours |
+| Geospatial query | Geohash 6-char prefix → haversine distance filter |
 
 ---
 
 ## Working rules
 
-### Implementation priorities
-1. Build backend first.
-2. Prove the alert pipeline end to end before investing in frontend polish.
-3. Keep each layer independently testable:
-   - watch-management
-   - ingest
-   - matching
-   - notification
-4. Do not combine all work into one function or one deploy step.
+1. Build backend first. Prove the pipeline end to end before any frontend.
+2. Keep each layer independently testable: watch-management, ingest, matching, notification.
+3. Do not combine all logic into one function or one deploy step.
+4. Each Firestore collection is a durable handoff between layers. Ingest writes. Matcher reads. Notification reads. Nothing skips a stage.
 
 ### Definition of done for MVP
 - A user can create a watch with an address and email.
-- The watch can be verified by email.
-- The system ingests DataSF permit data on a schedule.
-- New or changed permits are matched asynchronously against active watches.
+- The watch can be verified by email link within 48 hours.
+- The system ingests DataSF permit data on a daily schedule.
+- New or changed permits are matched asynchronously against active watches within 100 m.
 - Matching creates alert records without duplicates.
-- Pending alerts are emailed successfully.
-- A basic frontend can drive the flow end to end.
+- Pending alerts are emailed to verified users only.
+- Unverified watches expire after 7 days. Active watches expire after 30 days.
 
 ---
 
-## Phase 0: Project setup and decisions
+## Phase 0: Project setup and decisions ✅
 
-### Goal
-Lock the minimum implementation decisions before scaffolding services.
+All platform decisions are locked. See the Provider decisions table above.
 
-### Steps
-1. Confirm DataSF dataset `sftu-nd43` as the MVP permit source.
-2. Confirm Firebase as the backend platform.
-3. Confirm Firestore as the durable store and async handoff layer.
-4. Confirm email as the only alert channel for MVP.
-5. Confirm the initial geocoding provider.
-6. Confirm the initial email provider.
-7. Confirm development and production Firebase environments.
-8. Confirm the first deployment region for Functions.
-
-### Output
-- Finalized MVP technical choices.
-- No unresolved platform questions blocking backend setup.
-
-### Exit criteria
-- We can scaffold the backend without revisiting foundational decisions.
+**Output**: No unresolved blocking decisions.
 
 ---
 
-## Phase 1: Firebase foundation
+## Phase 1: Firebase foundation ⬜
 
-### Goal
-Set up the Firebase base needed for all backend layers.
+**Goal:** Set up the Firebase base needed for all backend layers.
 
-### Steps
-1. Create the Firebase development project.
-2. Create the Firebase production project.
-3. Enable Firestore.
-4. Enable Cloud Functions.
-5. Configure Firebase CLI project aliases.
-6. Define secret inventory:
-   - DataSF app token
-   - geocoding API key
-   - email API key
-   - sender email configuration
-7. Define deployment rules for `dev` and `prod`.
-8. Add Firestore rules and index files to the repo.
+**Steps:**
 
-### Output
-- Working Firebase environments with clear separation.
+1. Create the Firebase project `tow-away-alerts` (already exists)
+2. Enable Firestore and Cloud Functions in the Firebase console
+3. Install Firebase CLI if needed: `npm install -g firebase-tools` && `firebase login`
+4. Create `firebase.json` with Functions + Firestore + Emulator config
+5. Create `.firebaserc` pointing to `tow-away-alerts` as the default project
+6. Initialize `functions/` with TypeScript
+7. Add ESLint and Prettier configs
+8. Create the module structure under `functions/src/`:
+   - `jobs/` — scheduled functions
+   - `http/` — HTTP/callable endpoints
+   - `lib/` — shared logic
+   - `types/` — shared TypeScript types
+9. Add a structured logger utility (`functions/src/lib/logger.ts`)
+10. Add shared TypeScript types for: raw DataSF records, normalized permits, watch requests, alert candidates
+11. Configure the Firebase Emulator Suite for local Functions + Firestore
+12. Store secret names in `functions/.env.example`:
+    - `DATASF_APP_TOKEN`
+    - `MAPBOX_TOKEN`
+    - `RESEND_API_KEY`
+    - `RESEND_FROM_EMAIL`
+13. Add Firestore security rules (`firestore.rules`): backend-owned collections not directly writable by clients
+14. Add `firestore.indexes.json` with initial index definitions
 
-### Exit criteria
-- Local CLI can target both environments cleanly.
-- Firestore and Functions are enabled and ready.
-
----
-
-## Phase 2: Functions project scaffold
-
-### Goal
-Create the backend codebase structure around the four layers.
-
-### Steps
-1. Initialize `functions/` with TypeScript.
-2. Set up linting, formatting, and TypeScript build commands.
-3. Create the base module structure:
-   - `jobs/`
-   - `http/`
-   - `lib/`
-   - `types/`
-4. Create placeholder entry points for:
-   - scheduled ingest
-   - matcher worker
-   - notification worker
-   - watch creation
-   - watch verification
-   - watch cancellation
-5. Add shared types for:
-   - raw permit records
-   - normalized permits
-   - watch requests
-   - alerts
-6. Add a logging utility wrapper.
-7. Add a minimal test runner for pure logic modules.
-
-### Output
-- Clean backend project layout aligned to architecture.
-
-### Exit criteria
-- The Functions project builds locally.
-- The module structure supports all four layers.
+**Exit criteria:**
+- `npm run build` in `functions/` compiles without errors
+- Emulators start with `firebase emulators:start --only functions,firestore`
 
 ---
 
-## Phase 3: Firestore schema and async workflow state
+## Phase 2: Daily permit polling job ⬜
 
-### Goal
-Define the collections and state transitions that connect the backend layers.
+**Goal:** Automatically fetch and normalize DataSF permit data every day.
 
-### Steps
-1. Create the `watchRequests` collection design.
-2. Create the `permitSnapshots` collection design.
-3. Create the `alerts` collection design.
-4. Create the `ingestRuns` collection design.
-5. Define document ID rules for permits and alerts.
-6. Define state fields for `permitSnapshots`:
-   - ingest status
-   - matching status
-   - active/inactive state
-7. Define state fields for `alerts`:
-   - pending
-   - sending
-   - sent
-   - failed
-   - suppressed or deduped if needed
-8. Define required indexes for:
-   - nearby active watches
-   - permits awaiting matching
-   - pending alerts
-   - recent ingest runs
-9. Confirm Firestore security model:
-   - backend-owned collections are not directly public
-   - frontend goes through backend endpoints
+**Steps:**
 
-### Output
-- Firestore schema designed around the async pipeline.
+1. Add the DataSF API client (`functions/src/lib/fetchDataSF.ts`)
+   - Endpoint: `https://data.sfgov.org/resource/sftu-nd43.json`
+   - Pagination: 1000 records per page, loop until empty page
+   - Retry: 3 attempts with exponential backoff on network errors
+   - Pass `X-App-Token` header from `DATASF_APP_TOKEN`
 
-### Exit criteria
-- Every backend handoff has a clear collection and state model.
+2. Add shared raw permit type (`functions/src/types/permit.ts`)
+   - Map the lowercase DataSF field names: `signid`, `startdate`, `enddate`, `latitude`, `longitude`, `location_2`, etc.
+   - Include metadata fields: `:id`, `:version`
 
----
+3. Add the permit normalizer (`functions/src/lib/normalizePermit.ts`)
+   - Parse `startdate`/`enddate` + `starttime`/`endtime` into ISO timestamps (America/Los_Angeles)
+   - Fall back to `location_2` nested object if top-level `latitude`/`longitude` are absent
+   - Compute `isActive`: true if permit overlaps the next 7 days
+   - Set `matchingStatus: 'pending'` for new or materially changed active permits
 
-## Phase 4: Local development workflow
+4. Add a pure TypeScript geohash utility (`functions/src/lib/geohash.ts`)
+   - 7-character precision (~150 m)
+   - No external dependencies
 
-### Goal
-Make the backend runnable and testable locally before real integration.
+5. Implement the `pollPermits` scheduled function (`functions/src/jobs/pollPermits.ts`)
+   - Schedule: `every day 06:00` (America/Los_Angeles)
+   - Fetch all pages, normalize each record
+   - Upsert to `permitSnapshots` keyed by `signid` — do not create duplicates on re-run
+   - Detect new vs changed vs unchanged vs expired: compare hash of mutable fields
+   - Mark new/changed active permits `matchingStatus: pending`
+   - Write run summary to `ingestRuns` (fetched, inserted, updated, skipped, failed counts)
 
-### Steps
-1. Configure the Firebase Emulator Suite for Functions and Firestore.
-2. Add local environment configuration for secrets and provider stubs.
-3. Create fixture data from the DataSF dataset.
-4. Create seeded local watch requests.
-5. Add local scripts for:
-   - starting emulators
-   - building Functions
-   - seeding Firestore
-   - running ingest against fixture data
-   - running matcher
-   - running notification worker
-6. Verify the local async flow:
-   - create a watch
-   - ingest fixture permits
-   - mark changed permits
-   - process matching
-   - create alerts
-   - process notifications
+6. Add a `testIngest` HTTP endpoint (`functions/src/http/testIngest.ts`)
+   - Triggers the same normalization + upsert logic against local fixture data
+   - Used only in the local emulator — not exported to production
 
-### Output
-- Repeatable local workflow for backend development.
+7. Add fixture data (`functions/test/fixtures/datasf-sample.json`)
+   - 3 realistic permit records with varied statuses for repeatable local testing
 
-### Exit criteria
-- A teammate can test the entire alert pipeline locally without deploying.
+8. Export functions in `functions/src/index.ts`
+
+**Exit criteria:**
+- `testIngest` curl returns `{ success: true, recordsFetched: 3 }` against fixture data
+- Re-running produces `recordsInserted: 0, recordsUpdated: 3` (idempotent)
+- `permitSnapshots` and `ingestRuns` documents visible in Emulator UI at `http://localhost:4000`
+
+**To verify locally:**
+```bash
+firebase emulators:start --only functions,firestore
+curl http://localhost:5001/<project-id>/us-central1/testIngest
+```
 
 ---
 
-## Phase 5: Watch-management layer
+## Phase 3: Watch-management layer ⬜
 
-### Goal
-Implement the user-facing backend endpoints first so watches exist before matching.
+**Goal:** Users can create, verify, and cancel watches. Watches must exist before matching can be tested.
 
-### Steps
-1. Implement address input validation.
-2. Implement email validation.
-3. Integrate geocoding at watch creation time.
-4. Normalize and store the watched address.
-5. Create the `createWatchRequest` endpoint.
-6. Create the verification token flow.
-7. Create the `verifyWatchRequestEmail` endpoint.
-8. Create the `cancelWatchRequest` endpoint.
-9. Add a basic watch management read path if needed.
-10. Prevent unverified watches from receiving alerts.
+**Steps:**
 
-### Output
-- Users can create and manage watched parking locations.
+1. Add Mapbox Geocoding API client
+   - File: `functions/src/lib/geocode.ts`
+   - Accept a raw address string, return `{ lat, lng, normalizedAddress }` or throw
+   - Cache results: if the same `normalizedAddress` already exists in Firestore, reuse the coordinates
+   - Store the Mapbox API key in Firebase Secret Manager as `MAPBOX_TOKEN`
 
-### Exit criteria
-- A watch can be created, verified, and canceled end to end.
+2. Add address input validation
+   - Reject empty or non-SF addresses (Mapbox can filter by bounding box for SF)
+   - Accept both "123 Main St" and "123 Main St, San Francisco, CA" formats
 
----
+3. Implement `createWatchRequest` HTTP endpoint
+   - File: `functions/src/http/createWatchRequest.ts`
+   - Inputs: `{ address: string, email: string, vehicleNotes?: string }`
+   - Validate email format and address
+   - Geocode address via Mapbox
+   - Compute geohash (use existing `geohash.ts`)
+   - Generate signed verification token (HMAC-SHA256, expires 48 hours)
+   - Write to `watchRequests` with `status: unverified`
+   - Send verification email via Resend
+   - Return `{ watchRequestId, message: "Check your email to verify" }`
 
-## Phase 6: Ingest layer
+4. Add Resend email client
+   - File: `functions/src/lib/sendEmail.ts`
+   - Store Resend API key in Firebase Secret Manager as `RESEND_API_KEY`
+   - Store sender address as `RESEND_FROM_EMAIL`
+   - Wrap `resend.emails.send(...)` with error logging and retry on 5xx
 
-### Goal
-Poll the DataSF dataset and maintain normalized permit records.
+5. Implement `verifyWatchRequest` HTTP endpoint
+   - File: `functions/src/http/verifyWatchRequest.ts`
+   - Input: `{ token: string }` (from query param in email link)
+   - Validate token signature and expiry
+   - Update `watchRequests` status to `active`
+   - Set `emailVerifiedAt` and `expiresAt` (now + 30 days)
+   - Return verification success page or JSON
 
-### Steps
-1. Implement the DataSF API client.
-2. Add pagination support.
-3. Add retry and timeout handling.
-4. Create the normalization function for `sftu-nd43` records.
-5. Map the raw dataset fields into the internal permit model.
-6. Create the upsert logic for `permitSnapshots`.
-7. Detect whether each permit is:
-   - new
-   - changed
-   - unchanged
-   - expired or inactive
-8. Mark new or changed active permits as ready for matching.
-9. Record run metrics in `ingestRuns`.
-10. Schedule the ingest job.
+6. Implement `cancelWatchRequest` HTTP endpoint
+   - File: `functions/src/http/cancelWatchRequest.ts`
+   - Input: `{ token: string }` (from manage link in alert emails)
+   - Validate token, update status to `canceled`
+   - Suppress any pending alerts for this watch
 
-### Output
-- Permit ingestion works independently of matching or notifications.
+7. Add a purge job for expired unverified watches
+   - File: `functions/src/jobs/purgeExpiredWatches.ts`
+   - Scheduled daily
+   - Delete `watchRequests` where `status: unverified` and `createdAt < 7 days ago`
+   - Set `status: expired` for `active` watches where `expiresAt < now`
 
-### Exit criteria
-- A scheduled run writes normalized permit state to Firestore reliably.
+8. Add Firestore index for `watchRequests` queries:
+   - `status == active, geohash >= prefix, geohash <= prefix + ""`
 
----
-
-## Phase 7: Matching layer
-
-### Goal
-Evaluate changed permits against active watches and create alert candidates.
-
-### Steps
-1. Implement location lookup for active nearby watches.
-2. Define the initial proximity strategy:
-   - geohash search
-   - same-street comparison
-   - block or corridor confidence scoring
-3. Implement match scoring:
-   - high confidence
-   - medium confidence
-   - low confidence or ignore
-4. Add duplicate protection based on watch-plus-permit identity.
-5. Create the matcher worker for permits awaiting evaluation.
-6. Write alert candidate records to `alerts`.
-7. Update permit matching status after evaluation.
-8. Add retry-safe behavior for matcher reruns.
-
-### Output
-- Matching becomes a standalone async stage.
-
-### Exit criteria
-- Changed permits generate deterministic alert candidates without duplicate alert creation.
+**Exit criteria:**
+- A watch can be created, verified by email, and canceled end to end
+- Unverified watches expire after 7 days
+- Active watches expire after 30 days
+- Only verified watches can receive alerts
 
 ---
 
-## Phase 8: Notification layer
+## Phase 4: Matching layer ⬜
 
-### Goal
-Deliver alert candidates as real emails.
+**Goal:** Evaluate permits flagged for matching against nearby active watches. Produce alert candidates.
 
-### Steps
-1. Integrate the chosen email provider.
-2. Create the email sending wrapper.
-3. Create email templates for:
-   - verify email
-   - tow-risk alert
-   - permit updated or extended
-   - watch canceled
-4. Implement the notification worker for pending alerts.
-5. Track send attempts and delivery state.
-6. Add retry behavior for transient email failures.
-7. Prevent repeated sends for the same watch and permit unless the alert meaningfully changes.
+**Steps:**
 
-### Output
-- Alerts are delivered independently from ingest and matching.
+1. Implement `processPermitMatches` scheduled/triggered function
+   - File: `functions/src/jobs/processPermitMatches.ts`
+   - Query `permitSnapshots` where `matchingStatus: pending`
+   - Process in batches to avoid timeouts
 
-### Exit criteria
-- Pending alerts are sent successfully and delivery state is recorded.
+2. Implement geohash-based watch lookup
+   - File: `functions/src/lib/matchPermitToWatch.ts`
+   - Compute 6-character geohash prefix from the permit's `geohash`
+   - Query `watchRequests` where `status: active` and `geohash` starts with this prefix
+   - Filter the results by haversine distance ≤ watch's `radiusMeters` (default 100 m)
 
----
+3. Implement haversine distance helper
+   - File: `functions/src/lib/distance.ts`
+   - Pure function: `distanceMeters(lat1, lng1, lat2, lng2): number`
 
-## Phase 9: Observability and operations
+4. Implement match confidence scoring
+   - Same street name + block range overlaps → `high`
+   - Within radius but different street → `medium`
+   - Within radius, ambiguous → `low` (no alert in MVP, log only)
+   - MVP: alert on `high` and `medium` confidence only
 
-### Goal
-Make the backend safe to operate before public launch.
+5. Implement deduplication
+   - Alert document ID: `${watchRequestId}_${permitSnapshotId}`
+   - Check if alert already exists before creating
+   - Re-alert only if `startAt` or `endAt` changed by > 2 hours
 
-### Steps
-1. Add structured logging across all four layers.
-2. Standardize logging fields and correlation IDs.
-3. Add ingest run summary logging.
-4. Add match and alert counters.
-5. Add monitoring for:
-   - ingest failures
-   - zero-record fetch anomalies
-   - match failures
-   - send failures
-6. Add retry or dead-letter handling where needed.
-7. Add basic abuse protection around watch creation.
+6. Write alert candidate records
+   - Collection: `alerts`
+   - Fields: `watchRequestId`, `permitSnapshotId`, `matchConfidence`, `status: pending`, `createdAt`
 
-### Output
-- The backend can be monitored and debugged without guessing.
+7. Update `permitSnapshots.matchingStatus` to `complete` after processing
 
-### Exit criteria
-- Operational issues can be detected before users report them.
+8. Add retry-safe behavior (function can be re-run on the same permits without duplicate alerts)
+
+**Exit criteria:**
+- Changed permits generate alert candidates without duplicates
+- Matching runs independently of ingest
+- Permit matching status updated to `complete` after processing
 
 ---
 
-## Phase 10: Frontend MVP
+## Phase 5: Notification layer ⬜
 
-### Goal
-Add the minimum web experience once the backend pipeline is proven.
+**Goal:** Deliver pending alert candidates as real emails.
 
-### Steps
-1. Create the landing page.
-2. Create the watch signup flow.
-3. Add address autocomplete.
-4. Connect signup to `createWatchRequest`.
-5. Add verification success and failure states.
-6. Create the manage-watch page.
-7. Add FAQ and trust content.
-8. Explain alert confidence and product limitations clearly.
+**Steps:**
 
-### Output
-- A user can use the service end to end through the website.
+1. Implement `processPendingAlerts` scheduled function
+   - File: `functions/src/jobs/processPendingAlerts.ts`
+   - Query `alerts` where `status: pending`
+   - Process in batches
 
-### Exit criteria
-- Frontend successfully drives the backend flow for real users.
+2. Skip alerts where watch status is not `active` (canceled or expired)
+
+3. Build alert email template
+   - Subject: `⚠️ Tow-risk alert: [address]`
+   - Body:
+     - Watched address
+     - Permit details: location, date/time window, company/reason
+     - Confidence label: "Likely affects your block" or "May affect nearby parking"
+     - Link to cancel watch (signed cancel token)
+   - Use Resend's React email or plain HTML template
+
+4. Send via Resend, capture `providerMessageId`
+
+5. Update `alerts` document:
+   - On success: `status: sent`, `sentAt: now`, `providerMessageId`
+   - On transient failure: increment `sendAttemptCount`, retry up to 3 times
+   - On permanent failure: `status: failed`, log error
+
+6. Rate limit: max 1 alert per watch per day across all permits (not per permit — to avoid inbox flooding during events with many signs)
+
+7. Build verification email template (used by Phase 3 watch creation)
+   - Subject: "Verify your tow-away alert for [address]"
+   - Single verify link, expires 48 hours
+
+8. Build watch canceled confirmation email template
+
+**Exit criteria:**
+- Verified users receive real alert emails
+- Send history visible in Firestore
+- Failed sends can be retried
+- Delivery is decoupled from ingest and matching
 
 ---
 
-## Phase 11: QA and launch preparation
+## Phase 6: Observability ⬜
 
-### Goal
-Validate the product before limited release.
+**Goal:** Make the service operable before public launch.
 
-### Steps
-1. Test normalization against real sample DataSF records.
-2. Test matching with known addresses and expected outcomes.
-3. Test deduplication behavior.
-4. Test email verification and delivery.
-5. Test watch cancellation and alert suppression.
-6. Review logs and monitoring behavior during failures.
-7. Add privacy policy and terms.
-8. Verify sender-domain setup for email.
-9. Run a limited beta with a small group of users.
+**Steps:**
 
-### Output
-- Launch-ready MVP with known operational behavior.
+1. Structured logging across all layers
+   - Standardized fields: `job`, `functionName`, `permitSource`, `sourceId`, `watchRequestId`, `alertId`, `runId`, `status`
+   - Log lifecycle events: ingest started, record upserted, match computed, alert created, email sent/failed
 
-### Exit criteria
-- The system is stable enough for a controlled public rollout.
+2. Ingest run summary logging
+   - Log to `ingestRuns`: `recordsFetched`, `recordsInserted`, `recordsUpdated`, `recordsSkipped`, `recordsFailed`, `alertsQueued`
+
+3. Cloud Monitoring alerts:
+   - Function error rate > threshold
+   - Ingest run returns 0 records (likely API change)
+   - Email send failure spike
+
+4. Dead-letter handling
+   - Alerts stuck in `pending` for > 24 hours → flag for manual review
+   - Permits stuck in `matchingStatus: pending` for > 1 hour → flag for retry
+
+5. Abuse prevention
+   - Max 3 active watches per email address
+   - Rate limit `createWatchRequest` to 10 requests/IP/hour
+
+**Exit criteria:**
+- Operational issues detectable before users report them
+- Each permit traceable from fetch → normalization → match → email
+
+---
+
+## Phase 7: Frontend MVP ⬜
+
+**Goal:** Minimum web UI on top of the proven backend pipeline.
+
+**Steps:**
+
+1. Create landing page: explain the problem, how it works, and what to expect
+2. Watch signup form: address autocomplete (Mapbox Places API) + email input
+3. Connect to `createWatchRequest` endpoint
+4. Verification success/failure page
+5. Manage-watch page (driven by signed manage token in emails)
+6. FAQ page: data sources, confidence levels, privacy, deletion
+7. Mobile-first responsive layout
+
+**Exit criteria:**
+- User can visit the site, sign up, verify, and receive alerts end to end
+
+---
+
+## Phase 8: QA and launch ⬜
+
+**Steps:**
+
+1. Unit tests for normalization and haversine distance
+2. Integration tests for ingest flow against fixture data
+3. Matching tests with known addresses and permit records
+4. Deduplication behavior tests
+5. Email delivery tests in staging environment
+6. Terms of service and privacy policy pages
+7. Verified sender domain for Resend (SPF, DKIM, DMARC)
+8. Backfill run against 30 days of historical DataSF permit data
+9. Limited beta with 5–10 test users with real SF addresses
+
+**Exit criteria:**
+- System is stable enough for controlled public rollout
 
 ---
 
 ## Recommended implementation sequence
 
-1. Complete Phases 0 through 4 before building production logic.
-2. Implement watch-management before matching so we have real watches to test with.
-3. Implement ingest before matching so we have normalized permit records to process.
-4. Implement matching before notification so alerts can be inspected before sending.
-5. Implement notification before frontend so the backend is truly end to end.
-6. Build the frontend only after the backend vertical slice works.
+```
+Phase 3: Watch management  (need watches to test matching)
+Phase 4: Matching layer    (need normalized permits — already in Firestore)
+Phase 5: Notification      (need alert candidates from matcher)
+Phase 6: Observability     (before deploying to prod)
+Phase 7: Frontend          (only after backend is end-to-end)
+Phase 8: QA + launch
+```
 
 ---
 
 ## First executable milestone
 
-### Milestone
-Backend vertical slice working end to end.
+**Backend vertical slice — target state:**
 
-### What must exist
-- one verified watch request
-- one ingest run writing normalized permits
-- one changed permit marked for matching
-- one alert candidate created by the matcher
-- one real email sent by the notification worker
+| Requirement | Status |
+|---|---|
+| One verified watch request in Firestore | ⬜ |
+| One ingest run writing normalized permits | ⬜ |
+| One changed permit marked `matchingStatus: pending` | ⬜ |
+| One alert candidate created by matcher | ⬜ |
+| One real email sent by notification worker | ⬜ |
 
-### Why this matters
-If this milestone works, the highest-risk parts of the product are proven:
-- city data ingestion
-- permit normalization
-- match quality
-- async orchestration
-- alert delivery
+Once this milestone works, the highest-risk parts of the product are proven and frontend becomes low-risk.
+
+---
+
+## File structure reference
+
+```
+functions/src/
+├── index.ts                        # Function exports
+├── jobs/
+│   ├── pollPermits.ts              ⬜ Phase 2 — daily DataSF ingest
+│   ├── processPermitMatches.ts     ⬜ Phase 4 — matching worker
+│   ├── processPendingAlerts.ts     ⬜ Phase 5 — notification worker
+│   └── purgeExpiredWatches.ts      ⬜ Phase 3 — watch TTL cleanup
+├── http/
+│   ├── createWatchRequest.ts       ⬜ Phase 3
+│   ├── verifyWatchRequest.ts       ⬜ Phase 3
+│   ├── cancelWatchRequest.ts       ⬜ Phase 3
+│   └── testIngest.ts               ⬜ Phase 2 — local testing only
+├── lib/
+│   ├── fetchDataSF.ts              ⬜ Phase 2 — DataSF API client
+│   ├── normalizePermit.ts          ⬜ Phase 2 — record normalization
+│   ├── geohash.ts                  ⬜ Phase 2 — geohash calculation
+│   ├── geocode.ts                  ⬜ Phase 3 — Mapbox geocoding
+│   ├── distance.ts                 ⬜ Phase 4 — haversine distance
+│   ├── matchPermitToWatch.ts       ⬜ Phase 4 — matching logic
+│   ├── sendEmail.ts                ⬜ Phase 3/5 — Resend wrapper
+│   └── logger.ts                   ⬜ Phase 1 — structured logging
+└── types/
+    ├── permit.ts                   ⬜ Phase 2
+    ├── watchRequest.ts             ⬜ Phase 3
+    └── alert.ts                    ⬜ Phase 4
+```
