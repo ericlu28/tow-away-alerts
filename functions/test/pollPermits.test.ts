@@ -1,0 +1,286 @@
+import { computeContentHash, upsertPermits, UpsertSummary } from "../src/jobs/pollPermits";
+import { NormalizedPermit } from "../src/lib/normalizePermit";
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function makePermit(overrides: Partial<NormalizedPermit> = {}): NormalizedPermit {
+  return {
+    sourceId: "347841-1069000",
+    sourceType: "sftu-nd43",
+    rawStatus: "Construction - Private",
+    startAt: "2025-07-21T07:00:00-08:00",
+    endAt: "2026-05-31T18:00:00-08:00",
+    streetName: "20TH ST",
+    crossStreetFrom: "DIAMOND ST",
+    crossStreetTo: "EUREKA ST",
+    sideOfStreet: "N",
+    fullText: "20TH ST: DIAMOND ST to EUREKA ST (4400 - 4499)",
+    latitude: 37.757,
+    longitude: -122.437,
+    geohash: "9q8yyt5",
+    isActive: true,
+    matchingStatus: "pending",
+    rawPayload: { signid: "347841", cnn: "1069000" },
+    ...overrides,
+  };
+}
+
+type BatchOp =
+  | { type: "set"; id: string; data: Record<string, unknown> }
+  | { type: "update"; id: string; data: Record<string, unknown> };
+
+function makeMockDb(existingDocs: Map<string, Record<string, unknown>> = new Map()) {
+  const ops: BatchOp[] = [];
+
+  const mockBatch = {
+    set: jest.fn((ref: { id: string }, data: Record<string, unknown>) => {
+      ops.push({ type: "set", id: ref.id, data });
+    }),
+    update: jest.fn((ref: { id: string }, data: Record<string, unknown>) => {
+      ops.push({ type: "update", id: ref.id, data });
+    }),
+    commit: jest.fn().mockResolvedValue(undefined),
+  };
+
+  const db = {
+    collection: jest.fn().mockReturnValue({
+      doc: jest.fn((id: string) => ({ id })),
+    }),
+    batch: jest.fn().mockReturnValue(mockBatch),
+    getAll: jest.fn((...refs: Array<{ id: string }>) =>
+      Promise.resolve(
+        refs.map((ref) => {
+          const data = existingDocs.get(ref.id);
+          return { exists: data !== undefined, data: () => data, id: ref.id };
+        })
+      )
+    ),
+    _ops: ops,
+    _batch: mockBatch,
+  };
+
+  return db as unknown as FirebaseFirestore.Firestore & {
+    _ops: BatchOp[];
+    _batch: typeof mockBatch;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// computeContentHash
+// ---------------------------------------------------------------------------
+
+describe("computeContentHash", () => {
+  it("returns the same hash for the same permit", () => {
+    const p = makePermit();
+    expect(computeContentHash(p)).toBe(computeContentHash(p));
+  });
+
+  it("returns a different hash when endAt changes", () => {
+    const original = makePermit();
+    const changed = makePermit({ endAt: "2027-01-01T18:00:00-08:00" });
+    expect(computeContentHash(original)).not.toBe(computeContentHash(changed));
+  });
+
+  it("returns a different hash when isActive changes", () => {
+    const active = makePermit({ isActive: true });
+    const inactive = makePermit({ isActive: false });
+    expect(computeContentHash(active)).not.toBe(computeContentHash(inactive));
+  });
+
+  it("ignores fields that should not trigger re-matching (rawPayload, matchingStatus)", () => {
+    const a = makePermit({ matchingStatus: "pending", rawPayload: { signid: "1" } });
+    const b = makePermit({ matchingStatus: "complete", rawPayload: { signid: "2" } });
+    expect(computeContentHash(a)).toBe(computeContentHash(b));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// upsertPermits
+// ---------------------------------------------------------------------------
+
+describe("upsertPermits", () => {
+  it("inserts a new permit with firstSeenAt, lastSeenAt, and _contentHash", async () => {
+    const db = makeMockDb();
+    const permit = makePermit();
+
+    const summary = await upsertPermits(db, [permit]);
+
+    expect(summary.inserted).toBe(1);
+    expect(summary.updated).toBe(0);
+    expect(summary.skipped).toBe(0);
+
+    const setOp = db._ops.find((o) => o.type === "set");
+    expect(setOp).toBeDefined();
+    expect(setOp!.data).toMatchObject({
+      sourceId: permit.sourceId,
+      _contentHash: computeContentHash(permit),
+    });
+    expect(typeof (setOp!.data as Record<string, unknown>).firstSeenAt).toBe("string");
+    expect(typeof (setOp!.data as Record<string, unknown>).lastSeenAt).toBe("string");
+  });
+
+  it("skips an unchanged permit and only updates lastSeenAt", async () => {
+    const permit = makePermit();
+    const db = makeMockDb(
+      new Map([
+        [
+          permit.sourceId,
+          {
+            ...permit,
+            firstSeenAt: "2025-01-01T00:00:00.000Z",
+            lastSeenAt: "2025-01-01T00:00:00.000Z",
+            _contentHash: computeContentHash(permit),
+          },
+        ],
+      ])
+    );
+
+    const summary = await upsertPermits(db, [permit]);
+
+    expect(summary.skipped).toBe(1);
+    expect(summary.inserted).toBe(0);
+    expect(summary.updated).toBe(0);
+
+    const updateOp = db._ops.find((o) => o.type === "update");
+    expect(updateOp).toBeDefined();
+    expect(Object.keys(updateOp!.data)).toEqual(["lastSeenAt"]);
+  });
+
+  it("updates a changed permit and preserves firstSeenAt", async () => {
+    const original = makePermit();
+    const firstSeenAt = "2025-01-01T00:00:00.000Z";
+
+    const db = makeMockDb(
+      new Map([
+        [
+          original.sourceId,
+          {
+            ...original,
+            firstSeenAt,
+            lastSeenAt: "2025-01-01T00:00:00.000Z",
+            _contentHash: computeContentHash(original),
+          },
+        ],
+      ])
+    );
+
+    const changed = makePermit({ endAt: "2027-06-01T18:00:00-08:00" });
+    const summary = await upsertPermits(db, [changed]);
+
+    expect(summary.updated).toBe(1);
+    expect(summary.inserted).toBe(0);
+    expect(summary.skipped).toBe(0);
+
+    const setOp = db._ops.find((o) => o.type === "set");
+    expect((setOp!.data as Record<string, unknown>).firstSeenAt).toBe(firstSeenAt);
+    expect((setOp!.data as Record<string, unknown>)._contentHash).toBe(
+      computeContentHash(changed)
+    );
+  });
+
+  it("sets matchingStatus to pending when an active permit changes", async () => {
+    const original = makePermit({ isActive: true });
+    const db = makeMockDb(
+      new Map([
+        [
+          original.sourceId,
+          {
+            ...original,
+            firstSeenAt: "2025-01-01T00:00:00.000Z",
+            lastSeenAt: "2025-01-01T00:00:00.000Z",
+            _contentHash: computeContentHash(original),
+          },
+        ],
+      ])
+    );
+
+    const changed = makePermit({ isActive: true, endAt: "2027-06-01T18:00:00-08:00" });
+    await upsertPermits(db, [changed]);
+
+    const setOp = db._ops.find((o) => o.type === "set");
+    expect((setOp!.data as Record<string, unknown>).matchingStatus).toBe("pending");
+  });
+
+  it("sets matchingStatus to skipped when an inactive permit changes", async () => {
+    const original = makePermit({ isActive: false, matchingStatus: "skipped" });
+    const db = makeMockDb(
+      new Map([
+        [
+          original.sourceId,
+          {
+            ...original,
+            firstSeenAt: "2025-01-01T00:00:00.000Z",
+            lastSeenAt: "2025-01-01T00:00:00.000Z",
+            _contentHash: computeContentHash(original),
+          },
+        ],
+      ])
+    );
+
+    const changed = makePermit({
+      isActive: false,
+      matchingStatus: "skipped",
+      endAt: "2020-01-01T18:00:00-08:00",
+    });
+    await upsertPermits(db, [changed]);
+
+    const setOp = db._ops.find((o) => o.type === "set");
+    expect((setOp!.data as Record<string, unknown>).matchingStatus).toBe("skipped");
+  });
+
+  it("counts failed permits when getAll throws", async () => {
+    const db = makeMockDb();
+    (db.getAll as jest.Mock).mockRejectedValueOnce(new Error("Firestore unavailable"));
+
+    const permits = [makePermit(), makePermit({ sourceId: "other-123" })];
+    const summary = await upsertPermits(db, permits);
+
+    expect(summary.failed).toBe(2);
+    expect(summary.inserted).toBe(0);
+    expect(db._batch.commit).not.toHaveBeenCalled();
+  });
+
+  it("handles a mix of new, unchanged, and changed permits", async () => {
+    const newPermit = makePermit({ sourceId: "new-1" });
+    const unchanged = makePermit({ sourceId: "unchanged-2" });
+    const changed = makePermit({ sourceId: "changed-3" });
+
+    const db = makeMockDb(
+      new Map([
+        [
+          unchanged.sourceId,
+          {
+            ...unchanged,
+            firstSeenAt: "2025-01-01T00:00:00.000Z",
+            lastSeenAt: "2025-01-01T00:00:00.000Z",
+            _contentHash: computeContentHash(unchanged),
+          },
+        ],
+        [
+          changed.sourceId,
+          {
+            ...changed,
+            firstSeenAt: "2025-01-01T00:00:00.000Z",
+            lastSeenAt: "2025-01-01T00:00:00.000Z",
+            _contentHash: "stale-hash",
+          },
+        ],
+      ])
+    );
+
+    const summary = await upsertPermits(db, [
+      newPermit,
+      unchanged,
+      makePermit({ sourceId: "changed-3", endAt: "2027-01-01T18:00:00-08:00" }),
+    ]);
+
+    expect(summary).toEqual<UpsertSummary>({
+      inserted: 1,
+      skipped: 1,
+      updated: 1,
+      failed: 0,
+    });
+  });
+});

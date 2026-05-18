@@ -8,8 +8,9 @@
     "strict": true,
     "target": "ES2020",
     "esModuleInterop": true,
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "rootDir": "src"
   },
   "compileOnSave": true,
-  "include": ["src", "test"]
+  "include": ["src"]
 }
