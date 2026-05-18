@@ -73,13 +73,12 @@ describe("fetchAllPermits", () => {
     await expect(fetchAllPermits(APP_TOKEN)).rejects.toThrow("DataSF request failed after 3 attempts");
   });
 
-  it("sends the app token as a header", async () => {
+  it("includes the app token in the request URL", async () => {
     const fetchSpy = mockFetch([[makePermit("1")]]);
 
     await fetchAllPermits(APP_TOKEN);
     expect(fetchSpy).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ headers: { "X-App-Token": APP_TOKEN } })
+      expect.stringContaining(`app_token=${APP_TOKEN}`)
     );
   });
 });

@@ -1,18 +1,16 @@
 import { RawPermit } from "../types/permit";
 import { logInfo, logError } from "./logger";
 
-const DATASF_URL = "https://data.sfgov.org/resource/sftu-nd43.json";
+const DATASF_URL = "https://data.sfgov.org/api/v3/views/sftu-nd43/query.json";
 const PAGE_SIZE = 1000;
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1000;
 
-async function fetchPage(offset: number, appToken: string): Promise<RawPermit[]> {
-  const url = `${DATASF_URL}?$limit=${PAGE_SIZE}&$offset=${offset}&$order=:id`;
+async function fetchPage(pageNumber: number, appToken: string): Promise<RawPermit[]> {
+  const url = `${DATASF_URL}?pageNumber=${pageNumber}&pageSize=${PAGE_SIZE}&app_token=${appToken}`;
 
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    const response = await fetch(url, {
-      headers: { "X-App-Token": appToken },
-    });
+    const response = await fetch(url);
 
     if (response.ok) {
       return response.json() as Promise<RawPermit[]>;
@@ -34,16 +32,16 @@ async function fetchPage(offset: number, appToken: string): Promise<RawPermit[]>
 
 export async function fetchAllPermits(appToken: string): Promise<RawPermit[]> {
   const all: RawPermit[] = [];
-  let offset = 0;
+  let pageNumber = 1;
 
   while (true) {
-    logInfo("Fetching DataSF page", { offset, pageSize: PAGE_SIZE });
-    const page = await fetchPage(offset, appToken);
+    logInfo("Fetching DataSF page", { pageNumber, pageSize: PAGE_SIZE });
+    const page = await fetchPage(pageNumber, appToken);
 
     if (page.length === 0) break;
 
     all.push(...page);
-    offset += page.length;
+    pageNumber++;
 
     if (page.length < PAGE_SIZE) break;
   }

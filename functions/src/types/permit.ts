@@ -2,33 +2,33 @@
 export interface RawPermit {
   ":id"?: string;
   ":version"?: string;
+  ":created_at"?: string;
+  ":updated_at"?: string;
   signid?: string;
   startdate?: string;
   enddate?: string;
   starttime?: string;
   endtime?: string;
-  streetname?: string;
-  crossstreetfrom?: string;
-  crossstreetto?: string;
-  sidenumber?: string;
   sideofstreet?: string;
   category?: string;
   signtype?: string;
   companyname?: string;
-  companyphonenum?: string;
+  companyphone?: string;
   permitnumber?: string;
   numberofsigns?: string;
   notes?: string;
-  "24hourenforcement"?: string;
+  _24hourenforcement?: string;
   streetfrontagefeet?: string;
   block?: string;
   lot?: string;
   latitude?: string;
   longitude?: string;
-  location?: string;
+  // Text description of the block face, e.g. "48TH AVE: JUDAH ST to KIRKHAM ST (1400 - 1499)"
+  location_1?: string;
+  address?: string;
   location_2?: {
-    latitude?: string;
-    longitude?: string;
+    latitude?: number;
+    longitude?: number;
     human_address?: string;
   };
   updatedon?: string;
