@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Build output
+functions/lib/
+
+# Environment secrets
+functions/.env
+.env
+
+# Firebase
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
