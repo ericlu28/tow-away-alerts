@@ -26,9 +26,10 @@ Single Firebase project (`tow-away-alerts`, us-central1). No staging environment
 
 **Pipeline stages** — each writes to Firestore, the next reads from it:
 
-1. **Ingest** (`jobs/pollPermits.ts`) — fetches DataSF permit data daily, normalizes, upserts to `permitSnapshots`
-2. **Matching** (`jobs/processPermitMatches.ts`) — queries `permitSnapshots` where `matchingStatus: pending`, finds nearby active watches, writes to `alerts`
-3. **Notification** (`jobs/processPendingAlerts.ts`) — queries `alerts` where `status: pending`, sends emails via Resend, updates status
+1. **Ingest** (`jobs/pollPermits.ts`) — fetches DataSF permit data daily at 6:00 AM PT, normalizes, upserts to `permitSnapshots`
+2. **Watch management** (`http/createWatchRequest.ts`, `http/verifyWatchRequest.ts`, `http/cancelWatchRequest.ts`, `jobs/purgeExpiredWatches.ts`) — HTTP endpoints for users to create, verify, and cancel watches; scheduled cleanup at 2:00 AM PT
+3. **Matching** (`jobs/processPermitMatches.ts`) — runs at 7:05 AM PT, queries `permitSnapshots` where `matchingStatus: pending`, finds nearby active watches via geohash + haversine, writes to `alerts`
+4. **Notification** (`jobs/processPendingAlerts.ts`) — runs at 7:30 AM PT, queries `alerts` where `status: pending`, sends emails via Resend, updates alert status
 
 **Key design decisions:**
 
@@ -37,17 +38,21 @@ Single Firebase project (`tow-away-alerts`, us-central1). No staging environment
 - `isActive` is recomputed on every poll — permits transition automatically into the active window (7 days ahead) as time passes, which changes the hash and triggers re-queuing
 - `upsertPermits(db, permits)` takes `db` as a parameter for testability; all Firestore interaction is isolated to this function
 - Matching uses geohash 6-char prefix queries for spatial lookup, then haversine distance filter — see `lib/geohash.ts` for the precision/query strategy
-- `evaluateMatch(permit, watch)` will be the pure function abstraction for match logic, designed so side-of-street and other refinements can be added without changing the Firestore query or alert creation code
+- `evaluateMatch(permit, watch)` is the pure function abstraction for match logic, designed so side-of-street and other refinements can be added without touching the Firestore query or alert creation code
+- Alert document ID is `{watchRequestId}_{permitSnapshotId}` — natural deduplication; re-processing a permit overwrites existing alerts with identical data, which is safe
+- `AlertStatus` has no `"sending"` state — alerts transition directly `pending → sent` or `pending → failed`; `sendAttemptCount` is only incremented on actual Resend calls, not on watch/permit validation failures
+- `processPendingAlerts` retries up to `MAX_SEND_ATTEMPTS=3` on Resend failures; alerts with missing/inactive watches are permanently failed immediately without consuming retry budget
+- `sendEmail` returns the Resend message ID (empty string if absent), stored as `providerMessageId` on the alert; `sentAt` is captured at send time, not loop start
+- Verification tokens (`lib/verificationToken.ts`) use HMAC-SHA256 with 48h TTL; cancel tokens reuse `WATCH_VERIFICATION_SECRET` but with a `cancel|` payload prefix to prevent cross-use; cancel TTL is 32 days to outlast the 30-day watch
+- `purgeExpiredWatches` runs two passes: mark active watches with past `expiresAt` as `expired`, then delete unverified watches older than 7 days
 - PST is hardcoded as `-08:00` offset (off by 1hr during PDT — acceptable for MVP)
-
-**`testIngest`** is an HTTP function deployed to production for manual pipeline testing against fixture data (`test/fixtures/datasf-sample.json`). It is not a scheduled function and has no user-facing purpose — remove before launch.
 
 ## Firestore collections
 
 | Collection | Written by | Read by |
 |---|---|---|
 | `permitSnapshots` | pollPermits | processPermitMatches |
-| `watchRequests` | createWatchRequest | processPermitMatches |
+| `watchRequests` | createWatchRequest | processPermitMatches, processPendingAlerts |
 | `alerts` | processPermitMatches | processPendingAlerts |
 | `ingestRuns` | pollPermits | observability only |
 
