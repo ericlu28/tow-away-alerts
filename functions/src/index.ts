@@ -8,7 +8,7 @@ export { cancelWatchRequest } from "./http/cancelWatchRequest";
 export { purgeExpiredWatches } from "./jobs/purgeExpiredWatches";
 
 // Phase 4: Matching
-// export { processPermitMatches } from "./jobs/processPermitMatches";
+export { processPermitMatches } from "./jobs/processPermitMatches";
 
 // Phase 5: Notification
 // export { processPendingAlerts } from "./jobs/processPendingAlerts";
