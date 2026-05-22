@@ -112,6 +112,46 @@ describe("handleCreateWatchRequest", () => {
     expect(result.statusCode).toBe(400);
   });
 
+  it("accepts a plus-tagged email address (test+tag@example.co.uk)", async () => {
+    const { db } = makeDb();
+    const result = await handleCreateWatchRequest(
+      db,
+      { address: "123 Market St, San Francisco, CA", email: "test+tag@example.co.uk" },
+      OPTS
+    );
+    expect(result.statusCode).not.toBe(400);
+  });
+
+  it("accepts an email with a subdomain (user@subdomain.example.com)", async () => {
+    const { db } = makeDb();
+    const result = await handleCreateWatchRequest(
+      db,
+      { address: "123 Market St, San Francisco, CA", email: "user@subdomain.example.com" },
+      OPTS
+    );
+    expect(result.statusCode).not.toBe(400);
+  });
+
+  it("rejects an email with no local part (@nodomain.com)", async () => {
+    const { db } = makeDb();
+    const result = await handleCreateWatchRequest(
+      db,
+      { address: "123 Market St", email: "@nodomain.com" },
+      OPTS
+    );
+    expect(result.statusCode).toBe(400);
+  });
+
+  it("rejects an email with no @ sign (noatsign.com)", async () => {
+    const { db } = makeDb();
+    const result = await handleCreateWatchRequest(
+      db,
+      { address: "123 Market St", email: "noatsign.com" },
+      OPTS
+    );
+    expect(result.statusCode).toBe(400);
+  });
+
   it("returns 400 for a non-object body", async () => {
     const { db } = makeDb();
     const result = await handleCreateWatchRequest(db, "plain string", OPTS);

@@ -55,6 +55,31 @@ describe("normalizePermit", () => {
       const result = normalizePermit(permitMissionSt);
       expect(result?.startAt).toContain("T06:30:00");
     });
+
+    it("returns null startAt when startdate has a missing month (e.g. '/05/2025')", () => {
+      const raw: RawPermit = {
+        signid: "99999",
+        cnn: "1111",
+        startdate: "/05/2025",
+        starttime: "7:00",
+        enddate: "01/01/2026",
+        endtime: "18:00",
+      };
+      const result = normalizePermit(raw);
+      expect(result?.startAt).toBeNull();
+    });
+
+    it("returns null startAt when starttime is missing entirely", () => {
+      const raw: RawPermit = {
+        signid: "99999",
+        cnn: "1111",
+        startdate: "01/01/2025",
+        enddate: "01/01/2026",
+        endtime: "18:00",
+      };
+      const result = normalizePermit(raw);
+      expect(result?.startAt).toBeNull();
+    });
   });
 
   describe("coordinates", () => {
@@ -131,6 +156,38 @@ describe("normalizePermit", () => {
       expect(result?.crossStreetFrom).toBeNull();
       expect(result?.crossStreetTo).toBeNull();
       expect(result?.fullText).toBeNull();
+    });
+
+    it("uses the whole string as streetName when location_1 has no ':' separator", () => {
+      const raw: RawPermit = {
+        signid: "99999",
+        cnn: "1111",
+        location_1: "MAIN ST",
+      };
+      const result = normalizePermit(raw);
+      expect(result?.streetName).toBe("MAIN ST");
+      expect(result?.crossStreetFrom).toBeNull();
+      expect(result?.crossStreetTo).toBeNull();
+    });
+
+    it("sets crossStreetFrom to the remainder and crossStreetTo to null when location_1 has ':' but no ' to '", () => {
+      const raw: RawPermit = {
+        signid: "99999",
+        cnn: "1111",
+        location_1: "MAIN ST: OAK AVE",
+      };
+      const result = normalizePermit(raw);
+      expect(result?.streetName).toBe("MAIN ST");
+      expect(result?.crossStreetFrom).toBe("OAK AVE");
+      expect(result?.crossStreetTo).toBeNull();
+    });
+
+    it("sets all location fields to null when location_1 is undefined", () => {
+      const raw: RawPermit = { signid: "99999", cnn: "1111", location_1: undefined };
+      const result = normalizePermit(raw);
+      expect(result?.streetName).toBeNull();
+      expect(result?.crossStreetFrom).toBeNull();
+      expect(result?.crossStreetTo).toBeNull();
     });
   });
 
