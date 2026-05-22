@@ -11,4 +11,4 @@ export { purgeExpiredWatches } from "./jobs/purgeExpiredWatches";
 export { processPermitMatches } from "./jobs/processPermitMatches";
 
 // Phase 5: Notification
-// export { processPendingAlerts } from "./jobs/processPendingAlerts";
+export { processPendingAlerts } from "./jobs/processPendingAlerts";

@@ -48,7 +48,7 @@ function makeDb() {
 describe("handleCreateWatchRequest", () => {
   beforeEach(() => {
     mockGeocode.mockResolvedValue(GEOCODE_RESULT);
-    mockSendEmail.mockResolvedValue(undefined);
+    mockSendEmail.mockResolvedValue("mock-resend-id");
   });
 
   afterEach(() => {

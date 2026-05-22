@@ -22,13 +22,14 @@ interface ResendErrorResponse {
 
 /**
  * Sends a transactional email via the Resend API.
+ * Returns the Resend message ID on success (empty string if the API omits it).
  * Throws on network error or non-OK HTTP response; callers decide how to handle failures.
  */
 export async function sendEmail(
   options: SendEmailOptions,
   apiKey: string,
   fromEmail: string
-): Promise<void> {
+): Promise<string> {
   let response: Response;
   try {
     response = await fetch(RESEND_API_URL, {
@@ -68,6 +69,8 @@ export async function sendEmail(
     throw new Error(errorMessage);
   }
 
-  const { id } = (await response.json()) as ResendSuccessResponse;
+  const data = (await response.json()) as Partial<ResendSuccessResponse>;
+  const id = data.id ?? "";
   logInfo("Email sent", { to: options.to, subject: options.subject, resendId: id });
+  return id;
 }
