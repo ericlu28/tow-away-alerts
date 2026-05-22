@@ -242,6 +242,33 @@ describe("upsertPermits", () => {
     expect(db._batch.commit).not.toHaveBeenCalled();
   });
 
+  it("records partial failure when second batch getAll throws but first succeeds", async () => {
+    // BATCH_SIZE is 400; create 401 permits so there are exactly two batches:
+    // batch 1 → 400 permits (all new), batch 2 → 1 permit (getAll throws)
+    const firstBatch = Array.from({ length: 400 }, (_, i) =>
+      makePermit({ sourceId: `permit-${i}` })
+    );
+    const secondBatch = [makePermit({ sourceId: "permit-400" })];
+    const allPermits = [...firstBatch, ...secondBatch];
+
+    const db = makeMockDb(); // no pre-existing docs → first batch will all insert
+    // Let the first getAll succeed (default mock), fail on the second call
+    (db.getAll as jest.Mock)
+      .mockImplementationOnce((...refs: Array<{ id: string }>) =>
+        Promise.resolve(
+          refs.map((ref) => ({ exists: false, data: () => undefined, id: ref.id }))
+        )
+      )
+      .mockRejectedValueOnce(new Error("Firestore unavailable"));
+
+    const summary = await upsertPermits(db, allPermits);
+
+    expect(summary.inserted).toBe(400);
+    expect(summary.failed).toBe(1);
+    expect(summary.updated).toBe(0);
+    expect(summary.skipped).toBe(0);
+  });
+
   it("handles a mix of new, unchanged, and changed permits", async () => {
     const newPermit = makePermit({ sourceId: "new-1" });
     const unchanged = makePermit({ sourceId: "unchanged-2" });
