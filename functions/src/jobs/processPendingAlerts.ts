@@ -247,10 +247,12 @@ export async function handleProcessPendingAlerts(
 
 // ── Email templates ───────────────────────────────────────────────────────────
 
+/** Builds the email subject line from the watch's normalized address. */
 function buildSubject(watch: WatchRequest): string {
   return `Tow-away alert for ${watch.normalizedAddress}`;
 }
 
+/** Formats a human-readable location string from a permit, preferring fullText over structured fields. */
 function buildPermitLocation(permit: PermitSnapshot): string {
   if (permit.fullText) return permit.fullText;
   const parts = [permit.streetName, permit.crossStreetFrom, permit.crossStreetTo].filter(
@@ -259,6 +261,7 @@ function buildPermitLocation(permit: PermitSnapshot): string {
   return parts.length > 0 ? parts.join(" – ") : "Location not available";
 }
 
+/** Formats an ISO timestamp for display in Pacific time. Returns "Not specified" for null input. */
 function formatDate(isoString: string | null): string {
   if (!isoString) return "Not specified";
   try {
@@ -277,6 +280,7 @@ function formatDate(isoString: string | null): string {
   }
 }
 
+/** Escapes HTML special characters so a string can be safely embedded in an HTML template. */
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, "&amp;")
@@ -286,6 +290,10 @@ function escapeHtml(s: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/**
+ * Builds the full HTML email body for a tow-away alert, including permit details
+ * and a one-click cancel link.
+ */
 function buildAlertEmailHtml(
   watch: WatchRequest,
   permit: PermitSnapshot,
@@ -337,6 +345,10 @@ function buildAlertEmailHtml(
 </html>`;
 }
 
+/**
+ * Builds the plain-text fallback email body for a tow-away alert, mirroring
+ * the HTML version without markup.
+ */
 function buildAlertEmailText(
   watch: WatchRequest,
   permit: PermitSnapshot,
