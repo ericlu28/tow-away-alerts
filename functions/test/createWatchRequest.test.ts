@@ -55,6 +55,19 @@ describe("handleCreateWatchRequest", () => {
     jest.resetAllMocks();
   });
 
+  // ── Configuration guard ───────────────────────────────────────────────────
+
+  it("returns 500 when the verification secret is not configured", async () => {
+    const { db } = makeDb();
+    const result = await handleCreateWatchRequest(
+      db,
+      VALID_BODY,
+      { ...OPTS, verificationSecret: "" }
+    );
+    expect(result.statusCode).toBe(500);
+    expect(mockGeocode).not.toHaveBeenCalled();
+  });
+
   // ── Input validation ──────────────────────────────────────────────────────
 
   it("returns 400 when address is missing", async () => {
@@ -196,13 +209,14 @@ describe("handleCreateWatchRequest", () => {
     expect(emailOpts.subject).toContain(GEOCODE_RESULT.normalizedAddress);
   });
 
-  it("includes verifyWatchRequest URL in both html and text", async () => {
+  it("includes a well-formed verifyWatchRequest URL in both html and text", async () => {
     const { db } = makeDb();
     await handleCreateWatchRequest(db, VALID_BODY, OPTS);
 
     const [emailOpts] = mockSendEmail.mock.calls[0];
-    expect(emailOpts.html).toContain("verifyWatchRequest");
-    expect(emailOpts.text).toContain("verifyWatchRequest");
+    const expectedPrefix = `${OPTS.baseUrl}/verifyWatchRequest?token=`;
+    expect(emailOpts.html).toContain(expectedPrefix);
+    expect(emailOpts.text).toContain(expectedPrefix);
   });
 
   it("sends email using the configured resendApiKey and fromEmail", async () => {
