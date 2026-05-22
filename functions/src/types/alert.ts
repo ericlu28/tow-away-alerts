@@ -1,4 +1,4 @@
-export type AlertStatus = "pending" | "sending" | "sent" | "failed";
+export type AlertStatus = "pending" | "sent" | "failed";
 export type MatchConfidence = "high" | "medium";
 
 export interface Alert {

@@ -28,21 +28,21 @@ describe("sendEmail", () => {
     jest.restoreAllMocks();
   });
 
-  it("resolves without throwing on a successful send", async () => {
+  it("resolves with the Resend message id on a successful send", async () => {
     jest.spyOn(global, "fetch").mockResolvedValueOnce(
       makeResendResponse({ ok: true, body: { id: "abc-123" } })
     );
 
-    await expect(sendEmail(OPTIONS, API_KEY, FROM)).resolves.toBeUndefined();
+    await expect(sendEmail(OPTIONS, API_KEY, FROM)).resolves.toBe("abc-123");
   });
 
-  it("resolves even when the success response body is missing the id field", async () => {
+  it("resolves with an empty string when the success response body is missing the id field", async () => {
     jest.spyOn(global, "fetch").mockResolvedValueOnce(
       makeResendResponse({ ok: true, body: {} })
     );
 
-    // id is used only for logging; a missing id should not crash the function
-    await expect(sendEmail(OPTIONS, API_KEY, FROM)).resolves.toBeUndefined();
+    // A missing id should not crash the function; callers treat "" the same as null
+    await expect(sendEmail(OPTIONS, API_KEY, FROM)).resolves.toBe("");
   });
 
   it("sends a POST to the Resend API with correct headers and body", async () => {
