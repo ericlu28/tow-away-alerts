@@ -6,9 +6,14 @@ const PAGE_SIZE = 1000;
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1000;
 
+/**
+ * Fetches a single page of permit records from DataSF with exponential backoff retry.
+ * Throws an error if all MAX_RETRIES attempts fail.
+ */
 async function fetchPage(pageNumber: number, appToken: string): Promise<RawPermit[]> {
   const url = `${DATASF_URL}?pageNumber=${pageNumber}&pageSize=${PAGE_SIZE}&app_token=${appToken}`;
 
+  // Backoff formula: RETRY_BASE_DELAY_MS * 2 ** (attempt - 1) — 1s, 2s, 4s, …
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     const response = await fetch(url);
 
@@ -30,6 +35,11 @@ async function fetchPage(pageNumber: number, appToken: string): Promise<RawPermi
   throw new Error("fetchPage: exhausted retries");
 }
 
+/**
+ * Paginates through all DataSF permit pages and returns the full result set.
+ * Stops when an empty page is returned or when a page is shorter than PAGE_SIZE,
+ * indicating the last page has been reached.
+ */
 export async function fetchAllPermits(appToken: string): Promise<RawPermit[]> {
   const all: RawPermit[] = [];
   let pageNumber = 1;

@@ -15,8 +15,8 @@ const PACIFIC_OFFSET = "-08:00";
 export type NormalizedPermit = Omit<PermitSnapshot, "firstSeenAt" | "lastSeenAt">;
 
 /**
- * Combines a DataSF date string ("MM/DD/YYYY") and time string ("H:MM" 24-hour)
- * into an ISO 8601 timestamp in Pacific time.
+ * Converts a DataSF date string ("MM/DD/YYYY") and time string ("H:MM" 24-hour)
+ * into an ISO 8601 timestamp in Pacific time. Returns null if any part is missing.
  */
 function parseDateTimeToISO(date: string, time: string): string | null {
   const [month, day, year] = date.split("/");
@@ -30,9 +30,9 @@ function parseDateTimeToISO(date: string, time: string): string | null {
 }
 
 /**
- * Parses the location_1 block-face description into structured fields.
- * Format: "STREET: FROM to TO (BLOCK_RANGE) [-- SIDE --]"
- * Example: "48TH AVE: JUDAH ST to KIRKHAM ST (1400 - 1499)"
+ * Parses the location_1 block-face description string (e.g. "48TH AVE: JUDAH ST to KIRKHAM ST (1400 - 1499)")
+ * into `{ streetName, crossStreetFrom, crossStreetTo }`. If `:` is absent the entire string becomes
+ * `streetName`; if ` to ` is absent only `crossStreetFrom` is populated and `crossStreetTo` is null.
  */
 function parseLocation(location1: string | undefined): {
   streetName: string | null;
@@ -68,8 +68,9 @@ function parseLocation(location1: string | undefined): {
 }
 
 /**
- * A permit is "active" if its end date is in the future AND its start date
- * falls within the next ACTIVE_WINDOW_DAYS days.
+ * Returns true if `endAt` is in the future AND `startAt` is within the next
+ * ACTIVE_WINDOW_DAYS days. Returns false if either value is null (null endAt
+ * means the permit has no known end; null startAt is treated as already started).
  */
 function computeIsActive(startAt: string | null, endAt: string | null): boolean {
   if (!endAt) return false;
