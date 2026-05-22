@@ -53,11 +53,7 @@ Single Firebase project (`tow-away-alerts`, us-central1). No staging environment
 
 ## Environment variables
 
-Stored in `functions/.env` (not committed). See `functions/.env.example` for required keys:
-- `DATASF_APP_TOKEN` — passed as query param `app_token=` (not a header)
-- `MAPBOX_TOKEN` — Phase 3 geocoding
-- `RESEND_API_KEY` — Phase 5 email
-- `RESEND_FROM_EMAIL`
+Stored in `functions/.env` (not committed). See `README.md` for the full list and how to obtain each value. Note: `DATASF_APP_TOKEN` is passed as a query param (`app_token=`), not a header.
 
 ## tsconfig note
 
