@@ -3,15 +3,22 @@ node_modules/
 
 # Build output
 functions/lib/
+*.tsbuildinfo
+
+# Test coverage
+coverage/
 
 # Environment secrets
 functions/.env
+functions/.env.local
 .env
 
 # Firebase
 .firebase/
 firebase-debug.log
 firestore-debug.log
+pubsub-debug.log
 ui-debug.log
+emulator-data/
 
 .DS_Store

@@ -6,7 +6,7 @@ export interface SendEmailOptions {
   to: string;
   subject: string;
   html: string;
-  /** Plain-text fallback. Omitting it hurts deliverability — always provide one. */
+  /** Plain-text fallback. Always provide one — HTML-only emails hurt deliverability. */
   text: string;
 }
 
@@ -22,7 +22,7 @@ interface ResendErrorResponse {
 
 /**
  * Sends a transactional email via the Resend API.
- * Throws on network error or non-OK response — callers decide how to handle failure.
+ * Throws on network error or non-OK HTTP response; callers decide how to handle failures.
  */
 export async function sendEmail(
   options: SendEmailOptions,
@@ -34,7 +34,7 @@ export async function sendEmail(
     response = await fetch(RESEND_API_URL, {
       method: "POST",
       headers: {
-        "Authorization": `Bearer ${apiKey}`,
+        Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -58,9 +58,13 @@ export async function sendEmail(
         errorMessage = `Resend error: ${body.message} (${body.name}, ${body.statusCode})`;
       }
     } catch {
-      // response body wasn't parseable JSON — use the status line fallback above
+      // Not parseable JSON — fall back to the status-line message above
     }
-    logError("Resend request failed", { to: options.to, status: response.status, errorMessage });
+    logError("Resend request failed", {
+      to: options.to,
+      status: response.status,
+      errorMessage,
+    });
     throw new Error(errorMessage);
   }
 

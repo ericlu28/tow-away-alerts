@@ -1,0 +1,73 @@
+import * as crypto from "crypto";
+
+// How long a verification link remains valid after issuance
+const VERIFICATION_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours
+
+export interface VerificationPayload {
+  watchRequestId: string;
+  expiresAt: string; // ISO 8601
+}
+
+/**
+ * Generates a signed verification token for a watch request.
+ *
+ * Token format: base64url(payload) + "." + HMAC-SHA256(payload, secret)
+ * The payload encodes the watchRequestId and expiry timestamp separated by "|".
+ *
+ * Using HMAC rather than a random opaque token means we can verify the token
+ * without a database read — the signature proves the server issued it and the
+ * payload tells us which watch request to activate.
+ */
+export function generateVerificationToken(
+  watchRequestId: string,
+  secret: string
+): { token: string; expiresAt: string } {
+  const expiresAt = new Date(Date.now() + VERIFICATION_TTL_MS).toISOString();
+  const payload = `${watchRequestId}|${expiresAt}`;
+  const payloadB64 = Buffer.from(payload).toString("base64url");
+  const hmac = crypto.createHmac("sha256", secret).update(payload).digest("hex");
+  return { token: `${payloadB64}.${hmac}`, expiresAt };
+}
+
+/**
+ * Verifies a signed token and returns the decoded payload if valid, null otherwise.
+ *
+ * Fails fast on: malformed format, HMAC mismatch (wrong secret or tampered payload),
+ * and expired tokens. Uses timingSafeEqual to prevent timing-based HMAC oracle attacks.
+ */
+export function verifyVerificationToken(
+  token: string,
+  secret: string
+): VerificationPayload | null {
+  const dotIndex = token.indexOf(".");
+  if (dotIndex === -1) return null;
+
+  const payloadB64 = token.slice(0, dotIndex);
+  const receivedHmac = token.slice(dotIndex + 1);
+
+  let payload: string;
+  try {
+    payload = Buffer.from(payloadB64, "base64url").toString("utf8");
+  } catch {
+    return null;
+  }
+
+  const expectedHmac = crypto.createHmac("sha256", secret).update(payload).digest("hex");
+
+  // timingSafeEqual requires equal-length buffers; hex sha256 is always 64 chars / 32 bytes
+  const expectedBuf = Buffer.from(expectedHmac, "hex");
+  const receivedBuf = Buffer.from(receivedHmac, "hex");
+  if (receivedBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(receivedBuf, expectedBuf)) return null;
+
+  const pipeIndex = payload.indexOf("|");
+  if (pipeIndex === -1) return null;
+
+  const watchRequestId = payload.slice(0, pipeIndex);
+  const expiresAt = payload.slice(pipeIndex + 1);
+  if (!watchRequestId || !expiresAt) return null;
+  const expiryMs = new Date(expiresAt).getTime();
+  if (isNaN(expiryMs) || expiryMs <= Date.now()) return null; // invalid or expired
+
+  return { watchRequestId, expiresAt };
+}
