@@ -4,8 +4,8 @@ export { pollPermits } from "./jobs/pollPermits";
 // Phase 3: Watch management
 export { createWatchRequest } from "./http/createWatchRequest";
 export { verifyWatchRequest } from "./http/verifyWatchRequest";
-// export { cancelWatchRequest } from "./http/cancelWatchRequest";
-// export { purgeExpiredWatches } from "./jobs/purgeExpiredWatches";
+export { cancelWatchRequest } from "./http/cancelWatchRequest";
+export { purgeExpiredWatches } from "./jobs/purgeExpiredWatches";
 
 // Phase 4: Matching
 // export { processPermitMatches } from "./jobs/processPermitMatches";
