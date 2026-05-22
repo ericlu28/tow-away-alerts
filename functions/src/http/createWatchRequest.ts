@@ -52,6 +52,13 @@ export async function handleCreateWatchRequest(
   body: unknown,
   opts: CreateWatchOpts
 ): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+  // ── Configuration guard ───────────────────────────────────────────────────
+
+  if (!opts.verificationSecret) {
+    logError("createWatchRequest: WATCH_VERIFICATION_SECRET is not set");
+    return { statusCode: 500, body: { error: "Service is not properly configured" } };
+  }
+
   // ── Input validation ──────────────────────────────────────────────────────
 
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -234,7 +241,8 @@ function escapeHtml(s: string): string {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function formatExpiry(expiresAt: string): string {

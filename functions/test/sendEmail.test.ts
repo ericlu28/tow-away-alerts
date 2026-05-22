@@ -36,6 +36,15 @@ describe("sendEmail", () => {
     await expect(sendEmail(OPTIONS, API_KEY, FROM)).resolves.toBeUndefined();
   });
 
+  it("resolves even when the success response body is missing the id field", async () => {
+    jest.spyOn(global, "fetch").mockResolvedValueOnce(
+      makeResendResponse({ ok: true, body: {} })
+    );
+
+    // id is used only for logging; a missing id should not crash the function
+    await expect(sendEmail(OPTIONS, API_KEY, FROM)).resolves.toBeUndefined();
+  });
+
   it("sends a POST to the Resend API with correct headers and body", async () => {
     const fetchSpy = jest
       .spyOn(global, "fetch")

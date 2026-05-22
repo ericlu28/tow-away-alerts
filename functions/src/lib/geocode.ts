@@ -66,7 +66,13 @@ export async function geocodeAddress(
     return null;
   }
 
-  const body = (await response.json()) as MapboxResponse;
+  let body: MapboxResponse;
+  try {
+    body = (await response.json()) as MapboxResponse;
+  } catch {
+    logError("Mapbox geocode non-JSON response", { address, status: response.status });
+    return null;
+  }
 
   if (!body.features || body.features.length === 0) {
     return null;

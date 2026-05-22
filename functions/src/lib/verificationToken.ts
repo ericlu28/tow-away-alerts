@@ -23,6 +23,8 @@ export function generateVerificationToken(
   secret: string
 ): { token: string; expiresAt: string } {
   const expiresAt = new Date(Date.now() + VERIFICATION_TTL_MS).toISOString();
+  // Payload uses "|" as delimiter. Firestore auto-IDs never contain "|", but
+  // if the ID generation strategy ever changes this assumption must be revisited.
   const payload = `${watchRequestId}|${expiresAt}`;
   const payloadB64 = Buffer.from(payload).toString("base64url");
   const hmac = crypto.createHmac("sha256", secret).update(payload).digest("hex");
@@ -54,11 +56,19 @@ export function verifyVerificationToken(
 
   const expectedHmac = crypto.createHmac("sha256", secret).update(payload).digest("hex");
 
-  // timingSafeEqual requires equal-length buffers; hex sha256 is always 64 chars / 32 bytes
-  const expectedBuf = Buffer.from(expectedHmac, "hex");
-  const receivedBuf = Buffer.from(receivedHmac, "hex");
-  if (receivedBuf.length !== expectedBuf.length) return null;
-  if (!crypto.timingSafeEqual(receivedBuf, expectedBuf)) return null;
+  // Compare the hex strings as UTF-8 bytes rather than decoding them first.
+  // Buffer.from(hex, "hex") silently drops non-hex characters, which can produce
+  // a shorter-than-expected buffer and make the length check the sole gatekeeper.
+  // Comparing UTF-8 directly avoids that silent truncation.
+  // Both sides must be the same length; HMAC-SHA256 is always 64 hex characters.
+  if (receivedHmac.length !== expectedHmac.length) return null;
+  if (
+    !crypto.timingSafeEqual(
+      Buffer.from(expectedHmac, "utf8"),
+      Buffer.from(receivedHmac, "utf8")
+    )
+  )
+    return null;
 
   const pipeIndex = payload.indexOf("|");
   if (pipeIndex === -1) return null;
