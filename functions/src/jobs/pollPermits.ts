@@ -45,6 +45,64 @@ export interface UpsertSummary {
 }
 
 /**
+ * Marks permits that were present in Firestore but absent from the current
+ * DataSF fetch as inactive. This handles cancelled or removed permits that
+ * would otherwise stay queued and trigger false alerts.
+ *
+ * Only touches permits where isActive==true — already-inactive docs are left
+ * alone since they pose no risk.
+ */
+export async function tombstoneRemovedPermits(
+  db: FirebaseFirestore.Firestore,
+  fetchedSourceIds: Set<string>
+): Promise<number> {
+  let activeSnap: FirebaseFirestore.QuerySnapshot;
+  try {
+    activeSnap = await db
+      .collection("permitSnapshots")
+      .where("isActive", "==", true)
+      .get();
+  } catch (err) {
+    logError("tombstoneRemovedPermits: failed to query active permits", {
+      error: String(err),
+    });
+    return 0;
+  }
+
+  const toTombstone = activeSnap.docs.filter(
+    (doc) => !fetchedSourceIds.has(doc.id)
+  );
+
+  if (toTombstone.length === 0) return 0;
+
+  const now = new Date().toISOString();
+  let tombstoned = 0;
+
+  for (let i = 0; i < toTombstone.length; i += BATCH_SIZE) {
+    const chunk = toTombstone.slice(i, i + BATCH_SIZE);
+    const batch = db.batch();
+    for (const doc of chunk) {
+      batch.update(doc.ref, {
+        isActive: false,
+        matchingStatus: "skipped",
+        lastSeenAt: now,
+      });
+    }
+    try {
+      await batch.commit();
+      tombstoned += chunk.length;
+    } catch (err) {
+      logError("tombstoneRemovedPermits: batch commit failed", {
+        batchStart: i,
+        error: String(err),
+      });
+    }
+  }
+
+  return tombstoned;
+}
+
+/**
  * Upserts normalized permits into `permitSnapshots`.
  * - New permit: full insert, firstSeenAt = now
  * - Unchanged permit: bump lastSeenAt only, preserve matchingStatus
@@ -134,6 +192,7 @@ export const pollPermits = onSchedule(
       updated: 0,
       skipped: 0,
       failed: 0,
+      tombstoned: 0,
     });
 
     try {
@@ -151,17 +210,22 @@ export const pollPermits = onSchedule(
 
       const summary = await upsertPermits(db, normalized);
 
+      const fetchedSourceIds = new Set(normalized.map((p) => p.sourceId));
+      const tombstoned = await tombstoneRemovedPermits(db, fetchedSourceIds);
+
       await runRef.update({
         completedAt: new Date().toISOString(),
         status: "complete",
         fetched: rawPermits.length,
         ...summary,
+        tombstoned,
       });
 
       logInfo("pollPermits complete", {
         runId: runRef.id,
         fetched: rawPermits.length,
         ...summary,
+        tombstoned,
       });
     } catch (err) {
       logError("pollPermits failed", { runId: runRef.id, error: String(err) });
