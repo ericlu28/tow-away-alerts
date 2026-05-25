@@ -1,4 +1,4 @@
-import { computeContentHash, upsertPermits, UpsertSummary } from "../src/jobs/pollPermits";
+import { computeContentHash, upsertPermits, tombstoneRemovedPermits, UpsertSummary } from "../src/jobs/pollPermits";
 import { NormalizedPermit } from "../src/lib/normalizePermit";
 
 // ---------------------------------------------------------------------------
@@ -63,6 +63,39 @@ function makeMockDb(existingDocs: Map<string, Record<string, unknown>> = new Map
 
   return db as unknown as FirebaseFirestore.Firestore & {
     _ops: BatchOp[];
+    _batch: typeof mockBatch;
+  };
+}
+
+/** Minimal mock for tombstoneRemovedPermits — only needs where().get() and batch(). */
+function makeTombstoneMockDb(activeDocIds: string[]) {
+  const ops: Array<{ type: "update"; id: string; data: Record<string, unknown> }> = [];
+
+  const mockBatch = {
+    update: jest.fn((ref: { id: string }, data: Record<string, unknown>) => {
+      ops.push({ type: "update", id: ref.id, data });
+    }),
+    commit: jest.fn().mockResolvedValue(undefined),
+  };
+
+  const db = {
+    collection: jest.fn().mockReturnValue({
+      where: jest.fn().mockReturnValue({
+        get: jest.fn().mockResolvedValue({
+          docs: activeDocIds.map((id) => ({
+            id,
+            ref: { id },
+          })),
+        }),
+      }),
+    }),
+    batch: jest.fn().mockReturnValue(mockBatch),
+    _ops: ops,
+    _batch: mockBatch,
+  };
+
+  return db as unknown as FirebaseFirestore.Firestore & {
+    _ops: typeof ops;
     _batch: typeof mockBatch;
   };
 }
@@ -309,5 +342,58 @@ describe("upsertPermits", () => {
       updated: 1,
       failed: 0,
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// tombstoneRemovedPermits
+// ---------------------------------------------------------------------------
+
+describe("tombstoneRemovedPermits", () => {
+  it("returns 0 and writes nothing when all active permits are in the fetched set", async () => {
+    const db = makeTombstoneMockDb(["permit-A", "permit-B"]);
+    const fetched = new Set(["permit-A", "permit-B", "permit-C"]);
+
+    const count = await tombstoneRemovedPermits(db, fetched);
+
+    expect(count).toBe(0);
+    expect(db._batch.commit).not.toHaveBeenCalled();
+  });
+
+  it("returns 0 when there are no active permits in Firestore", async () => {
+    const db = makeTombstoneMockDb([]);
+    const count = await tombstoneRemovedPermits(db, new Set(["permit-A"]));
+
+    expect(count).toBe(0);
+    expect(db._batch.commit).not.toHaveBeenCalled();
+  });
+
+  it("tombstones permits absent from the fetched set", async () => {
+    const db = makeTombstoneMockDb(["permit-A", "permit-B", "permit-C"]);
+    const fetched = new Set(["permit-A"]); // B and C removed from DataSF
+
+    const count = await tombstoneRemovedPermits(db, fetched);
+
+    expect(count).toBe(2);
+    const tombstoned = db._ops.filter((o) => o.type === "update");
+    expect(tombstoned).toHaveLength(2);
+    expect(tombstoned.map((o) => o.id).sort()).toEqual(["permit-B", "permit-C"]);
+    for (const op of tombstoned) {
+      expect(op.data).toMatchObject({ isActive: false, matchingStatus: "skipped" });
+      expect(typeof op.data.lastSeenAt).toBe("string");
+    }
+  });
+
+  it("returns 0 gracefully when the Firestore query fails", async () => {
+    const db = makeTombstoneMockDb([]);
+    (db.collection as jest.Mock).mockReturnValue({
+      where: jest.fn().mockReturnValue({
+        get: jest.fn().mockRejectedValue(new Error("Firestore unavailable")),
+      }),
+    });
+
+    const count = await tombstoneRemovedPermits(db, new Set(["permit-A"]));
+
+    expect(count).toBe(0);
   });
 });
