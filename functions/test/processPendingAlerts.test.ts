@@ -259,6 +259,24 @@ describe("handleProcessPendingAlerts", () => {
     expect(alert._mockUpdate).toHaveBeenCalledWith({ status: "failed" });
   });
 
+  it("fails alert permanently when permit has already expired", async () => {
+    const alert = makeAlertDoc("a1");
+    const { db } = makeDb({
+      alertDocs: [alert],
+      permitSnapshot: makeDocSnapshot(true, {
+        ...BASE_PERMIT,
+        endAt: "2020-01-01T00:00:00-08:00", // firmly in the past
+      }),
+    });
+
+    const result = await handleProcessPendingAlerts(db, VALID_OPTS);
+
+    expect(result.alertsFailed).toBe(1);
+    expect(result.alertsProcessed).toBe(1);
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(alert._mockUpdate).toHaveBeenCalledWith({ status: "failed" });
+  });
+
   // ── Successful send ───────────────────────────────────────────────────────
 
   it("sends email and marks alert sent when everything is valid", async () => {

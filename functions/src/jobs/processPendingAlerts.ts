@@ -172,6 +172,32 @@ export async function handleProcessPendingAlerts(
 
     const permit = permitSnap.data() as PermitSnapshot;
 
+    // ── Validate permit has not expired ───────────────────────────────────
+    //
+    // processPermitMatches checks expiry at 7:05 AM before creating alerts,
+    // but short-duration permits can expire in the gap before this job runs
+    // at 7:30 AM. Sending an alert for an already-closed enforcement window
+    // is confusing and actionable, so we fail it permanently here.
+
+    if (permit.endAt && new Date(permit.endAt) < new Date()) {
+      logWarn("processPendingAlerts: permit has expired, failing alert permanently", {
+        alertId: alertDoc.id,
+        permitSnapshotId: alert.permitSnapshotId,
+        endAt: permit.endAt,
+      });
+      try {
+        await alertRef.update({ status: "failed" });
+      } catch (updateErr) {
+        logError("processPendingAlerts: failed to mark alert as failed", {
+          alertId: alertDoc.id,
+          error: String(updateErr),
+        });
+      }
+      summary.alertsFailed++;
+      summary.alertsProcessed++;
+      continue;
+    }
+
     // ── Build cancel URL ──────────────────────────────────────────────────
 
     const { token: cancelToken } = generateCancelToken(
