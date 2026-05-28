@@ -219,6 +219,15 @@ export async function handleProcessPermitMatches(
     // Alerts and the permit status update are written separately rather than
     // in one batch so that a large match set (>500 watches) can be chunked.
     // If any batch fails, the permit stays "pending" for retry on the next run.
+    //
+    // Re-alert behavior: alert IDs are "{watchRequestId}_{permitSnapshotId}".
+    // If a permit's content changes (pollPermits resets matchingStatus to
+    // "pending"), this set() call overwrites any existing alert for the same
+    // watch+permit pair, resetting it to status:"pending". This means a user
+    // can receive a second email if DataSF edits an active permit. For genuine
+    // changes (enforcement time shifts) that re-alert is intentional. For minor
+    // edits (cross-street typos) it produces a spurious duplicate. Accepted
+    // for MVP given the low frequency of mid-flight DataSF edits.
 
     try {
       for (let i = 0; i < matches.length; i += ALERT_BATCH_LIMIT) {
