@@ -53,7 +53,9 @@ export interface UpsertSummary {
  * would otherwise stay queued and trigger false alerts.
  *
  * Only touches permits where isActive==true — already-inactive docs are left
- * alone since they pose no risk.
+ * alone since processPermitMatches queries isActive==true AND
+ * matchingStatus=="pending", so inactive docs can never be re-matched regardless
+ * of their matchingStatus.
  */
 export async function tombstoneRemovedPermits(
   db: FirebaseFirestore.Firestore,

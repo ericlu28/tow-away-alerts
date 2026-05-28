@@ -407,4 +407,17 @@ describe("tombstoneRemovedPermits", () => {
 
     expect(count).toBe(0);
   });
+
+  it("returns 0 and logs when batch.commit fails during tombstoning", async () => {
+    const db = makeTombstoneMockDb(["permit-A", "permit-B"]);
+    db._batch.commit.mockRejectedValueOnce(new Error("write failed"));
+
+    // Neither permit was fetched — both should be tombstoned, but the commit fails
+    const count = await tombstoneRemovedPermits(db, new Set());
+
+    // Commit was attempted
+    expect(db._batch.commit).toHaveBeenCalledTimes(1);
+    // Count reflects only successfully committed tombstones (none)
+    expect(count).toBe(0);
+  });
 });
