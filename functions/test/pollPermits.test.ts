@@ -263,6 +263,17 @@ describe("upsertPermits", () => {
     expect((setOp!.data as Record<string, unknown>).matchingStatus).toBe("skipped");
   });
 
+  it("counts failed permits when batch.commit throws", async () => {
+    const db = makeMockDb();
+    db._batch.commit.mockRejectedValueOnce(new Error("write failed"));
+
+    const permit = makePermit();
+    const summary = await upsertPermits(db, [permit]);
+
+    expect(summary.failed).toBe(1);
+    expect(summary.inserted).toBe(0);
+  });
+
   it("counts failed permits when getAll throws", async () => {
     const db = makeMockDb();
     (db.getAll as jest.Mock).mockRejectedValueOnce(new Error("Firestore unavailable"));
