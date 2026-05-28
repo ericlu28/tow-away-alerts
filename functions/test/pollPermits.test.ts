@@ -141,7 +141,7 @@ describe("upsertPermits", () => {
     const summary = await upsertPermits(db, [permit]);
 
     expect(summary.inserted).toBe(1);
-    expect(summary.updated).toBe(0);
+    expect(summary.requeued).toBe(0);
     expect(summary.skipped).toBe(0);
 
     const setOp = db._ops.find((o) => o.type === "set");
@@ -174,7 +174,7 @@ describe("upsertPermits", () => {
 
     expect(summary.skipped).toBe(1);
     expect(summary.inserted).toBe(0);
-    expect(summary.updated).toBe(0);
+    expect(summary.requeued).toBe(0);
 
     const updateOp = db._ops.find((o) => o.type === "update");
     expect(updateOp).toBeDefined();
@@ -202,7 +202,7 @@ describe("upsertPermits", () => {
     const changed = makePermit({ endAt: "2027-06-01T18:00:00-08:00" });
     const summary = await upsertPermits(db, [changed]);
 
-    expect(summary.updated).toBe(1);
+    expect(summary.requeued).toBe(1);
     expect(summary.inserted).toBe(0);
     expect(summary.skipped).toBe(0);
 
@@ -309,7 +309,7 @@ describe("upsertPermits", () => {
 
     expect(summary.inserted).toBe(400);
     expect(summary.failed).toBe(1);
-    expect(summary.updated).toBe(0);
+    expect(summary.requeued).toBe(0);
     expect(summary.skipped).toBe(0);
   });
 
@@ -350,7 +350,7 @@ describe("upsertPermits", () => {
     expect(summary).toEqual<UpsertSummary>({
       inserted: 1,
       skipped: 1,
-      updated: 1,
+      requeued: 1,
       failed: 0,
     });
   });

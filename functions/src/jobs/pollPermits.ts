@@ -39,7 +39,10 @@ export function computeContentHash(permit: NormalizedPermit): string {
 
 export interface UpsertSummary {
   inserted: number;
-  updated: number;
+  /** Permits re-queued for matching due to a content hash change. Includes both
+   *  genuine DataSF edits and natural isActive transitions (permits entering or
+   *  leaving the 7-day active window). */
+  requeued: number;
   skipped: number;
   failed: number;
 }
@@ -112,7 +115,7 @@ export async function upsertPermits(
   db: FirebaseFirestore.Firestore,
   permits: NormalizedPermit[]
 ): Promise<UpsertSummary> {
-  const summary: UpsertSummary = { inserted: 0, updated: 0, skipped: 0, failed: 0 };
+  const summary: UpsertSummary = { inserted: 0, requeued: 0, skipped: 0, failed: 0 };
   const now = new Date().toISOString();
 
   for (let i = 0; i < permits.length; i += BATCH_SIZE) {
@@ -135,7 +138,7 @@ export async function upsertPermits(
 
     const batch = db.batch();
     let chunkInserted = 0;
-    let chunkUpdated = 0;
+    let chunkRequeued = 0;
     let chunkSkipped = 0;
 
     for (let j = 0; j < chunk.length; j++) {
@@ -164,7 +167,7 @@ export async function upsertPermits(
             lastSeenAt: now,
             _contentHash: newHash,
           });
-          chunkUpdated++;
+          chunkRequeued++;
         }
       }
     }
@@ -172,7 +175,7 @@ export async function upsertPermits(
     try {
       await batch.commit();
       summary.inserted += chunkInserted;
-      summary.updated += chunkUpdated;
+      summary.requeued += chunkRequeued;
       summary.skipped += chunkSkipped;
     } catch (err) {
       logError("Failed to write permitSnapshot batch", {
@@ -202,7 +205,7 @@ export const pollPermits = onSchedule(
       status: "running",
       fetched: 0,
       inserted: 0,
-      updated: 0,
+      requeued: 0,
       skipped: 0,
       failed: 0,
       tombstoned: 0,
