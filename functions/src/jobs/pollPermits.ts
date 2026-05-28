@@ -134,6 +134,9 @@ export async function upsertPermits(
     }
 
     const batch = db.batch();
+    let chunkInserted = 0;
+    let chunkUpdated = 0;
+    let chunkSkipped = 0;
 
     for (let j = 0; j < chunk.length; j++) {
       const permit = chunk[j];
@@ -148,12 +151,12 @@ export async function upsertPermits(
           lastSeenAt: now,
           _contentHash: newHash,
         });
-        summary.inserted++;
+        chunkInserted++;
       } else {
         const data = existing.data()!;
         if ((data._contentHash as string | undefined) === newHash) {
           batch.update(ref, { lastSeenAt: now });
-          summary.skipped++;
+          chunkSkipped++;
         } else {
           batch.set(ref, {
             ...permit,
@@ -162,12 +165,23 @@ export async function upsertPermits(
             lastSeenAt: now,
             _contentHash: newHash,
           });
-          summary.updated++;
+          chunkUpdated++;
         }
       }
     }
 
-    await batch.commit();
+    try {
+      await batch.commit();
+      summary.inserted += chunkInserted;
+      summary.updated += chunkUpdated;
+      summary.skipped += chunkSkipped;
+    } catch (err) {
+      logError("Failed to write permitSnapshot batch", {
+        batchStart: i,
+        error: String(err),
+      });
+      summary.failed += chunk.length;
+    }
   }
 
   return summary;
