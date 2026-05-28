@@ -160,7 +160,6 @@ export async function upsertPermits(
         } else {
           batch.set(ref, {
             ...permit,
-            matchingStatus: permit.isActive ? "pending" : "skipped",
             firstSeenAt: data.firstSeenAt,
             lastSeenAt: now,
             _contentHash: newHash,
