@@ -1,9 +1,6 @@
 import { useState, useRef } from "react";
 import { AddressAutofill } from "@mapbox/search-js-react";
-
-const FUNCTIONS_BASE_URL =
-  import.meta.env.VITE_FUNCTIONS_BASE_URL ??
-  "https://us-central1-tow-away-alerts.cloudfunctions.net";
+import { FUNCTIONS_BASE_URL } from "./config";
 
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN ?? "";
 
@@ -25,7 +22,7 @@ interface SuccessState {
 function Spinner() {
   return (
     <svg
-      className="animate-spin h-4 w-4"
+      className="animate-spin size-4"
       xmlns="http://www.w3.org/2000/svg"
       fill="none"
       viewBox="0 0 24 24"
@@ -54,7 +51,7 @@ function CheckIcon() {
       xmlns="http://www.w3.org/2000/svg"
       viewBox="0 0 24 24"
       fill="currentColor"
-      className="w-14 h-14 text-[#C0392B]"
+      className="size-14 text-[#C0392B]"
       aria-hidden="true"
     >
       <path

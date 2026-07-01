@@ -3,6 +3,7 @@ import {
   SendAlertOpts,
 } from "../src/jobs/processPendingAlerts";
 import { sendEmail } from "../src/lib/sendEmail";
+import { DEFAULT_FUNCTIONS_BASE_URL } from "../../shared/constants";
 import type { Alert } from "../src/types/alert";
 import type { WatchRequest } from "../src/types/watchRequest";
 import type { PermitSnapshot } from "../src/types/permit";
@@ -66,7 +67,7 @@ const VALID_OPTS: SendAlertOpts = {
   resendApiKey: "re_test_key",
   fromEmail: "alerts@example.com",
   cancelSecret: "cancel-secret",
-  baseUrl: "https://us-central1-tow-away-alerts.cloudfunctions.net",
+  baseUrl: DEFAULT_FUNCTIONS_BASE_URL,
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -332,8 +333,8 @@ describe("handleProcessPendingAlerts", () => {
     await handleProcessPendingAlerts(db, VALID_OPTS);
 
     const [emailOpts] = mockSendEmail.mock.calls[0] as Parameters<typeof sendEmail>;
-    expect(emailOpts.html).toContain("/cancelWatchRequest?token=");
-    expect(emailOpts.text).toContain("/cancelWatchRequest?token=");
+    expect(emailOpts.html).toContain("/cancel?token=");
+    expect(emailOpts.text).toContain("/cancel?token=");
     expect(emailOpts.html).toContain(VALID_OPTS.baseUrl);
     expect(emailOpts.text).toContain(VALID_OPTS.baseUrl);
   });

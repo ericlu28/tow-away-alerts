@@ -204,7 +204,7 @@ export async function handleProcessPendingAlerts(
       alert.watchRequestId,
       opts.cancelSecret
     );
-    const cancelUrl = `${opts.baseUrl}/cancelWatchRequest?token=${encodeURIComponent(cancelToken)}`;
+    const cancelUrl = `${opts.baseUrl}/cancel?token=${encodeURIComponent(cancelToken)}`;
 
     // ── Send email ────────────────────────────────────────────────────────
 

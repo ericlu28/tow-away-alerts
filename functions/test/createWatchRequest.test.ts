@@ -1,6 +1,7 @@
 import { handleCreateWatchRequest, CreateWatchOpts } from "../src/http/createWatchRequest";
 import { geocodeAddress } from "../src/lib/geocode";
 import { sendEmail } from "../src/lib/sendEmail";
+import { DEFAULT_FUNCTIONS_BASE_URL } from "../../shared/constants";
 
 jest.mock("../src/lib/geocode");
 jest.mock("../src/lib/sendEmail");
@@ -15,7 +16,7 @@ const OPTS: CreateWatchOpts = {
   resendApiKey: "resend-key",
   fromEmail: "alerts@example.com",
   verificationSecret: "test-secret",
-  baseUrl: "https://us-central1-tow-away-alerts.cloudfunctions.net",
+  baseUrl: DEFAULT_FUNCTIONS_BASE_URL,
 };
 
 const GEOCODE_RESULT = {
@@ -254,7 +255,17 @@ describe("handleCreateWatchRequest", () => {
     await handleCreateWatchRequest(db, VALID_BODY, OPTS);
 
     const [emailOpts] = mockSendEmail.mock.calls[0];
-    const expectedPrefix = `${OPTS.baseUrl}/verifyWatchRequest?token=`;
+    const expectedPrefix = `${OPTS.baseUrl}/verify?token=`;
+    expect(emailOpts.html).toContain(expectedPrefix);
+    expect(emailOpts.text).toContain(expectedPrefix);
+  });
+
+  it("includes a cancel URL in both html and text so users can opt out before any alert", async () => {
+    const { db } = makeDb();
+    await handleCreateWatchRequest(db, VALID_BODY, OPTS);
+
+    const [emailOpts] = mockSendEmail.mock.calls[0];
+    const expectedPrefix = `${OPTS.baseUrl}/cancel?token=`;
     expect(emailOpts.html).toContain(expectedPrefix);
     expect(emailOpts.text).toContain(expectedPrefix);
   });

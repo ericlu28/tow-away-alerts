@@ -3,7 +3,7 @@ import * as admin from "firebase-admin";
 import { geocodeAddress } from "../lib/geocode";
 import { sendEmail } from "../lib/sendEmail";
 import { encodeGeohash } from "../lib/geohash";
-import { generateVerificationToken } from "../lib/verificationToken";
+import { generateVerificationToken, generateCancelToken } from "../lib/verificationToken";
 import { logInfo, logError } from "../lib/logger";
 import type { WatchRequest } from "../types/watchRequest";
 
@@ -13,8 +13,8 @@ const MAPBOX_TOKEN = process.env.MAPBOX_TOKEN ?? "";
 const RESEND_API_KEY = process.env.RESEND_API_KEY ?? "";
 const RESEND_FROM_EMAIL = process.env.RESEND_FROM_EMAIL ?? "";
 const WATCH_VERIFICATION_SECRET = process.env.WATCH_VERIFICATION_SECRET ?? "";
-// BASE_URL is the root URL used to build verification links, e.g.
-// "https://us-central1-tow-away-alerts.cloudfunctions.net"
+// BASE_URL is the frontend root URL used to build verification links, e.g.
+// "https://tow-away-alerts.web.app"
 const BASE_URL = process.env.BASE_URL ?? "";
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -102,6 +102,15 @@ export async function handleCreateWatchRequest(
     opts.verificationSecret
   );
 
+  // Cancel token lets the user opt out straight from the verification email —
+  // e.g. they signed up but no longer need the watch before any alert fires.
+  // An unverified watch is cancelable, so this link works immediately. The
+  // 32-day cancel TTL outlives the 30-day watch, so it stays valid for its life.
+  const { token: cancelToken } = generateCancelToken(
+    watchRequestId,
+    opts.verificationSecret
+  );
+
   const watchData: WatchRequest = {
     email: normalizedEmail,
     addressInput: trimmedAddress,
@@ -125,7 +134,8 @@ export async function handleCreateWatchRequest(
     await docRef.set(watchData);
     docWritten = true;
 
-    const verifyUrl = `${opts.baseUrl}/verifyWatchRequest?token=${encodeURIComponent(token)}`;
+    const verifyUrl = `${opts.baseUrl}/verify?token=${encodeURIComponent(token)}`;
+    const cancelUrl = `${opts.baseUrl}/cancel?token=${encodeURIComponent(cancelToken)}`;
 
     await sendEmail(
       {
@@ -134,11 +144,13 @@ export async function handleCreateWatchRequest(
         html: buildVerificationEmailHtml(
           geocodeResult.normalizedAddress,
           verifyUrl,
+          cancelUrl,
           expiresAt
         ),
         text: buildVerificationEmailText(
           geocodeResult.normalizedAddress,
           verifyUrl,
+          cancelUrl,
           expiresAt
         ),
       },
@@ -186,6 +198,7 @@ export async function handleCreateWatchRequest(
 function buildVerificationEmailHtml(
   normalizedAddress: string,
   verifyUrl: string,
+  cancelUrl: string,
   expiresAt: string
 ): string {
   const expiry = formatExpiry(expiresAt);
@@ -213,7 +226,8 @@ function buildVerificationEmailHtml(
     </a>
   </p>
   <p style="color: #888; font-size: 0.85em; border-top: 1px solid #eee; padding-top: 16px; margin-top: 24px;">
-    If you did not request this alert, you can safely ignore this email.
+    Didn't mean to sign up, or no longer need this alert?
+    <a href="${escapeHtml(cancelUrl)}" style="color: #888;">Cancel this alert</a>.
   </p>
 </body>
 </html>`;
@@ -222,6 +236,7 @@ function buildVerificationEmailHtml(
 function buildVerificationEmailText(
   normalizedAddress: string,
   verifyUrl: string,
+  cancelUrl: string,
   expiresAt: string
 ): string {
   return `Verify your tow-away alert
@@ -233,7 +248,8 @@ This link expires on ${formatExpiry(expiresAt)}.
 
 ${verifyUrl}
 
-If you did not request this alert, you can safely ignore this email.`;
+Didn't mean to sign up, or no longer need this alert? Cancel it here:
+${cancelUrl}`;
 }
 
 function escapeHtml(s: string): string {
