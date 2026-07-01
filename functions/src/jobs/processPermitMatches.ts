@@ -101,6 +101,10 @@ export async function handleProcessPermitMatches(
 
   // ── Fetch pending permits ─────────────────────────────────────────────────
 
+  // Matching is permit-driven: we only look at permits that are newly pending
+  // (freshly ingested or content-changed). Watches created after a permit went
+  // "complete" are intentionally NOT backfilled against it — see the matching
+  // rationale in CLAUDE.md ("parked, left, then a sign went up").
   let pendingSnap: FirebaseFirestore.QuerySnapshot;
   try {
     pendingSnap = await db
